@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -68,6 +69,13 @@ func Start(store *project.Store, emit func(Event), live bool) *Session {
 				s.Prep.Add(m)
 			}
 		}
+		store.OnSave = func(err error) { // tell the user while they can still do something about it
+			msg := ""
+			if err != nil {
+				msg = err.Error()
+			}
+			s.emit(Event{"saved", map[string]string{"error": msg}})
+		}
 		remember(store.Dir)
 	}
 	writeAgentNotes(store.Dir)
@@ -77,7 +85,10 @@ func Start(store *project.Store, emit func(Event), live bool) *Session {
 func mkdirFor(f string) error { return os.MkdirAll(filepath.Dir(f), 0o755) }
 
 func (s *Session) Close() error {
-	if s.rec != nil {
+	s.mu.Lock()
+	recording := s.rec != nil
+	s.mu.Unlock()
+	if recording {
 		_, _ = s.StopRecording(project.Actor{Name: "you"})
 	}
 	s.stop()
@@ -199,7 +210,7 @@ func (s *Session) StartExport(j render.Job) (*Export, error) {
 		defer s.wg.Done()
 		defer close(e.done)
 		defer cancel()
-		st, err := render.Export(ctx, p, j, func(f float64, step string) {
+		st, err := safeExport(ctx, p, j, func(f float64, step string) {
 			if time.Since(last) > 120*time.Millisecond {
 				last = time.Now()
 				push(func() { e.Progress, e.Step = f, step })
@@ -218,6 +229,20 @@ func (s *Session) StartExport(j render.Job) (*Export, error) {
 	}()
 	return e, nil
 }
+
+// safeExport turns a fault while rendering into a failed export, not a closed app.
+func safeExport(ctx context.Context, p *project.Project, j render.Job, on func(float64, string)) (st render.Stats, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "offcut: export failed: %v\n%s", r, debug.Stack())
+			err = fmt.Errorf("something went wrong inside Offcut: %v", r)
+		}
+	}()
+	return render.Export(ctx, p, j, on)
+}
+
+// Export returns a copy of one export that is safe to read while it runs.
+func (s *Session) Export(e *Export) Export { s.mu.Lock(); defer s.mu.Unlock(); return *e }
 
 // WaitExport blocks until an export ends and reports progress on the way.
 func (s *Session) WaitExport(ctx context.Context, e *Export, on func(Export)) (Export, error) {

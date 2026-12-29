@@ -206,6 +206,10 @@ func (k *chain) toYUV(alpha bool) {
 	k.add("format=" + pf)
 }
 
+// videoBlack is written this way because the fade filter takes plain "black" to
+// mean zero on clips with transparency, which is darker than black in video.
+const videoBlack = "0x000001"
+
 // command changes a filter setting over time: value(t) for each frame.
 func (g *graph) command(from, dur float64, target string, value func(t float64) string) (string, error) {
 	var b strings.Builder
@@ -506,7 +510,7 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 		k.add(fmt.Sprintf("fade=t=out:st=%.6f:d=%.6f:alpha=1", c.Duration-d, d))
 	}
 	if l.dip > 0 {
-		col := "black"
+		col := videoBlack
 		if l.flash {
 			col = "white"
 		}
@@ -516,7 +520,7 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 		k.add(fmt.Sprintf("fade=t=in:st=0:d=%.6f:alpha=1", td))
 	}
 	if is("dip-black", "flash") {
-		col := "black"
+		col := videoBlack
 		if trans == "flash" {
 			col = "white"
 		}
@@ -808,6 +812,7 @@ PlayResX: %d
 PlayResY: %d
 WrapStyle: 2
 ScaledBorderAndShadow: yes
+YCbCr Matrix: None
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
@@ -859,12 +864,14 @@ func (g *graph) title(t *project.Text, w, h int, u float64) (string, error) {
 		return "", err
 	}
 	ass := fmt.Sprintf("trim=end_frame=1,format=gbrp,ass=filename='%s':fontsdir='%s'", filtEsc(file), filtEsc(fonts.Dir()))
-	k, k1, k2, w1, al, out := g.label(), g.label(), g.label(), g.label(), g.label(), g.label()
+	k, k1, k2, w1, d1, d2, al, rgb, out := g.label(), g.label(), g.label(), g.label(), g.label(), g.label(), g.label(), g.label(), g.label()
 	src := func(c string) string { return fmt.Sprintf("color=c=%s:s=%dx%d:r=%s:d=1,", c, w, h, fpsArg(g.fps)) }
 	g.filt = append(g.filt,
 		src("black")+ass+"["+k+"]", "["+k+"]split["+k1+"]["+k2+"]", src("white")+ass+"["+w1+"]",
-		"["+w1+"]["+k1+"]blend=all_mode=difference,negate,extractplanes=g["+al+"]",
-		"["+k2+"]["+al+"]alphamerge,format=gbrap,unpremultiply=inplace=1["+out+"]")
+		"["+w1+"]["+k1+"]blend=all_mode=difference,negate,split["+d1+"]["+d2+"]", "["+d1+"]extractplanes=g["+al+"]",
+		// colour divided by alpha, by hand: ffmpeg 8 changed what unpremultiply does
+		"["+k2+"]["+d2+"]blend=all_expr='if(B,min(255,A*255/B),0)'["+rgb+"]",
+		"["+rgb+"]["+al+"]alphamerge,format=gbrap["+out+"]")
 	return out, nil
 }
 

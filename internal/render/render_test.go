@@ -82,10 +82,12 @@ func (e env) export(preset string) (string, Stats) {
 
 // luma of a small patch for every frame, at x in 0..1 across the picture
 func lumas(t *testing.T, file string, x float64) []float64 {
-	b := ff(t, "-i", file, "-an", "-vf", "extractplanes=y,crop=16:16:"+itoa(int(x*304) / 100)[1:]+itoa(int(x*304)%100)+":80,scale=1:1:flags=area", "-f", "rawvideo", "-fps_mode", "passthrough", "-")
-	o := make([]float64, len(b))
-	for i := range b {
-		o[i] = float64(b[i])*219/255 + 16 // ffmpeg hands grey out at full range
+	b := ff(t, "-i", file, "-an", "-vf", "crop=16:16:"+itoa(int(x*304) / 100)[1:]+itoa(int(x*304)%100)+":80,scale=2:2:flags=area,format=yuv420p", "-f", "rawvideo", "-fps_mode", "passthrough", "-")
+	o := make([]float64, len(b)/6) // four of brightness, then two of colour
+	for i := range o {
+		for _, y := range b[i*6 : i*6+4] {
+			o[i] += float64(y) / 4
+		}
 	}
 	return o
 }
@@ -240,7 +242,6 @@ func TestTitleBoxOpacity(t *testing.T) {
 	if n < 2000 {
 		t.Fatalf("only %d box pixels at the right level", n)
 	}
-	_ = os.Rename(out, "/tmp/frame2.png")
 }
 
 // Pictures must keep their colours, as PNG or JPEG, solid or see-through.

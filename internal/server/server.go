@@ -444,7 +444,11 @@ func (v *Server) routes() http.Handler {
 		From, To             float64
 	}) (any, error) {
 		return v.with(func(s *app.Session) (any, error) {
-			return s.StartExport(render.Job{Preset: in.Preset, Out: in.Out, Encoder: in.Encoder, From: in.From, To: in.To})
+			e, err := s.StartExport(render.Job{Preset: in.Preset, Out: in.Out, Encoder: in.Encoder, From: in.From, To: in.To})
+			if err != nil {
+				return nil, err
+			}
+			return s.Export(e), nil
 		})
 	})
 	post(mux, "/api/export/stop", func(ctx context.Context, in struct{ ID string }) (any, error) {

@@ -22,45 +22,77 @@ type Font struct {
 }
 
 var (
-	once sync.Once
-	all  []Font
-	dir  string
-	derr error
+	mu  sync.Mutex
+	dir string
 )
 
-func All() []Font {
+// All lists the bundled fonts. Several background jobs ask for it at the same
+// moment on startup, so it must only ever be seen complete.
+var All = sync.OnceValue(func() []Font {
 	b, _ := FS.ReadFile("fonts.json")
-	if all == nil {
-		_ = json.Unmarshal(b, &all)
-	}
+	var all []Font
+	_ = json.Unmarshal(b, &all)
 	return all
+})
+
+// put writes a file in one step, so another program never reads half of it.
+func put(p string, b []byte) error {
+	t, err := os.CreateTemp(filepath.Dir(p), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	_, err = t.Write(b)
+	if e := t.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = os.Rename(t.Name(), p)
+	}
+	if err != nil {
+		_ = os.Remove(t.Name())
+	}
+	return err
+}
+
+// unpack puts the bundled fonts where ffmpeg can read them. It looks again each
+// time, since people do clear their cache folder while an app is open.
+func unpack() (string, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	c, err := os.UserCacheDir()
+	if err != nil {
+		c = os.TempDir()
+	}
+	d := filepath.Join(c, "offcut", "fonts")
+	if _, err := os.Stat(filepath.Join(d, "ready")); err == nil && d == dir {
+		return d, nil
+	}
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		return "", err
+	}
+	es, _ := FS.ReadDir(".")
+	for _, x := range es {
+		b, _ := FS.ReadFile(x.Name())
+		p := filepath.Join(d, x.Name())
+		if st, e := os.Stat(p); e == nil && st.Size() == int64(len(b)) {
+			continue
+		}
+		if err := put(p, b); err != nil {
+			return "", err
+		}
+	}
+	if err := put(filepath.Join(d, "ready"), nil); err != nil {
+		return "", err
+	}
+	dir = d
+	return d, nil
 }
 
 // Resolve returns the on-disk font file plus its ascent and descent in em.
 func Resolve(id string, bold bool) (path string, asc, desc float64, err error) {
-	once.Do(func() {
-		c, e := os.UserCacheDir()
-		if e != nil {
-			c = os.TempDir()
-		}
-		dir = filepath.Join(c, "offcut", "fonts")
-		if derr = os.MkdirAll(dir, 0o755); derr != nil {
-			return
-		}
-		es, _ := FS.ReadDir(".")
-		for _, x := range es {
-			b, _ := FS.ReadFile(x.Name())
-			p := filepath.Join(dir, x.Name())
-			if st, e := os.Stat(p); e == nil && st.Size() == int64(len(b)) {
-				continue
-			}
-			if derr = os.WriteFile(p, b, 0o644); derr != nil {
-				return
-			}
-		}
-	})
-	if derr != nil {
-		return "", 0, 0, derr
+	d, err := unpack()
+	if err != nil {
+		return "", 0, 0, err
 	}
 	f := All()[0]
 	for _, x := range All() {
@@ -69,9 +101,9 @@ func Resolve(id string, bold bool) (path string, asc, desc float64, err error) {
 		}
 	}
 	if bold && f.Bold != nil {
-		return filepath.Join(dir, f.ID+"-bold.ttf"), f.Bold[0], f.Bold[1], nil
+		return filepath.Join(d, f.ID+"-bold.ttf"), f.Bold[0], f.Bold[1], nil
 	}
-	return filepath.Join(dir, f.ID+"-regular.ttf"), f.Regular[0], f.Regular[1], nil
+	return filepath.Join(d, f.ID+"-regular.ttf"), f.Regular[0], f.Regular[1], nil
 }
 
 func Exists(id string) bool {
@@ -95,7 +127,7 @@ func Family(id string, bold bool) string {
 	return "Offcut " + strings.ToUpper(a[:1]) + a[1:] + " " + strings.ToUpper(b[:1]) + b[1:]
 }
 
-func Dir() string { return dir }
+func Dir() string { d, _ := unpack(); return d }
 
 var (
 	widthOnce sync.Once
@@ -143,16 +175,21 @@ func FileFor(name string) string {
 	return "sans-regular"
 }
 
+var confMu sync.Mutex
+
 // Config writes a fontconfig file that adds the bundled fonts to the system's,
 // for tools that look fonts up by name.
 func Config() string {
-	if _, _, _, err := Resolve("sans", false); err != nil {
+	confMu.Lock()
+	defer confMu.Unlock()
+	dir, err := unpack()
+	if err != nil {
 		return ""
 	}
 	p := filepath.Join(dir, "fonts.conf")
 	c := `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>` + dir + `</dir><cachedir>` + filepath.Join(dir, "cache") + `</cachedir></fontconfig>`
 	if b, err := os.ReadFile(p); err != nil || string(b) != c {
-		if os.WriteFile(p, []byte(c), 0o644) != nil {
+		if put(p, []byte(c)) != nil {
 			return ""
 		}
 	}

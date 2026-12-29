@@ -57,8 +57,9 @@ func (g *graph) effect(k *chain, e project.Effect, i int, u float64, w, h int, l
 	switch e.Type {
 	case "sharpen":
 		s := a * 1.5
-		m := fmt.Sprintf("0 -%.4f 0 -%.4f %.4f -%.4f 0 -%.4f 0", s, s, 1+4*s, s, s)
-		k.add(fmt.Sprintf("convolution=0m='%[1]s':1m='%[1]s':2m='%[1]s':0rdiv=1:1rdiv=1:2rdiv=1", m))
+		n := int(math.Round(s * 1e4)) // whole numbers, because newer ffmpeg versions drop the decimals
+		m := fmt.Sprintf("0 %d 0 %d %d %d 0 %d 0", -n, -n, 10000+4*n, -n, -n)
+		k.add(fmt.Sprintf("convolution=0m='%[1]s':1m='%[1]s':2m='%[1]s':0rdiv=0.0001:1rdiv=0.0001:2rdiv=0.0001", m))
 	case "pixelate":
 		n := max(1, int(math.Round(a*80*u)))
 		k.add(fmt.Sprintf("pixelize=w=%d:h=%d:mode=avg", n, n))

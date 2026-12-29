@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -199,7 +200,7 @@ func NewPrep(on func(Assets)) *Prep {
 			for {
 				select {
 				case f := <-q:
-					f()
+					safely(f)
 				case <-ctx.Done():
 					return
 				}
@@ -207,6 +208,16 @@ func NewPrep(on func(Assets)) *Prep {
 		}()
 	}
 	return p
+}
+
+// safely keeps a fault in one background job from closing the whole app.
+func safely(f func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "offcut: a background job failed: %v\n%s", r, debug.Stack())
+		}
+	}()
+	f()
 }
 
 func (p *Prep) Close() { p.stop() }

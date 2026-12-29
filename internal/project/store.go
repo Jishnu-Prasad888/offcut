@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -54,7 +55,9 @@ type Store struct {
 	nextE    int
 	Dir      string
 	OnUpdate func(Update)
+	OnSave   func(error) // called when saving starts to fail, and when it works again
 	saveErr  error
+	backed   bool // guarded by saveMu
 	timer    *time.Timer
 	closed   bool
 }
@@ -87,7 +90,18 @@ func Open(dir string) (*Store, error) {
 	}
 	var p Project
 	if err := json.Unmarshal(b, &p); err != nil {
-		return nil, fmt.Errorf("%s is damaged: %w", FileName, err)
+		old, e := os.ReadFile(filepath.Join(dir, ".offcut", "project.bak"))
+		p = Project{}
+		if e != nil || json.Unmarshal(old, &p) != nil {
+			return nil, fmt.Errorf("%s is damaged: %w", FileName, err)
+		}
+		// keep the damaged file beside the project in case something in it is wanted
+		_ = os.WriteFile(filepath.Join(dir, "damaged-"+FileName), b, 0o644)
+	}
+	p.Tracks = slices.DeleteFunc(p.Tracks, func(t *Track) bool { return t == nil })
+	p.Media = slices.DeleteFunc(p.Media, func(m *Media) bool { return m == nil })
+	for _, t := range p.Tracks {
+		t.Clips = slices.DeleteFunc(t.Clips, func(c *Clip) bool { return c == nil })
 	}
 	if p.Version != 1 {
 		return nil, fmt.Errorf("this project was made by a newer version of Offcut")
@@ -138,16 +152,47 @@ func (s *Store) Save() error {
 	b, err := json.MarshalIndent(q, "", " ")
 	if err == nil {
 		tmp := filepath.Join(s.Dir, ".offcut", "project.tmp")
-		if err = os.WriteFile(tmp, b, 0o644); err == nil {
-			err = os.Rename(tmp, filepath.Join(s.Dir, FileName))
+		file := filepath.Join(s.Dir, FileName)
+		if err = writeSynced(tmp, b); err == nil {
+			if !s.backed { // the edit as it was when it was opened
+				if old, e := os.ReadFile(file); e == nil && json.Valid(old) {
+					s.backed = os.WriteFile(filepath.Join(s.Dir, ".offcut", "project.bak"), old, 0o644) == nil
+				}
+			}
+			err = os.Rename(tmp, file)
 		}
 	}
 	s.mu.Lock()
+	changed := (s.saveErr == nil) != (err == nil)
 	s.saveErr = err
 	if err == nil {
 		s.savedRev = rev
 	}
+	retry := err != nil && !s.closed
+	if retry {
+		s.timer = time.AfterFunc(5*time.Second, func() { _ = s.Save() })
+	}
+	tell := s.OnSave
 	s.mu.Unlock()
+	if changed && tell != nil {
+		tell(err)
+	}
+	return err
+}
+
+// writeSynced waits for the disk, so losing power cannot leave an empty project.
+func writeSynced(p string, b []byte) error {
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
 	return err
 }
 
