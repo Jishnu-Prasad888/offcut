@@ -1,12 +1,31 @@
 # Offcut
 
-A video editor you share with Claude Code or Codex. Select a clip, a stretch of time or a
-part of the picture, and a small prompt box appears above it. The agent edits the same
-timeline you are looking at while you keep working. Built with Wails 3, Go, React and ffmpeg.
+A video editor for people who have never edited a video, with an AI helper that works on the same
+timeline as you. Click a clip, a stretch of time or a part of the picture, say what you want changed, and watch it
+happen. Keep editing meanwhile. If you do not like what it did, one button takes back only its changes.
 
-## Install (Linux)
+Everything also works by hand, without an AI helper or an account. Built with Go, React, ffmpeg and Wails 3.
 
-Ubuntu or Debian:
+![Offcut with a first cut made by Claude](docs/editor.png)
+
+## Status
+
+Offcut is young, and there are no downloads yet: for now you build it yourself.
+
+| | Browser version | App window |
+|---|---|---|
+| Linux | Works, tested | Builds, lightly tested |
+| Windows, macOS | Builds, **not tested** | **Not tested** |
+
+## Get it running
+
+**Browser version.** The easiest one: a single program that opens the editor in your browser and needs no system
+packages. With Go 1.26 and Node 22 or newer:
+
+    make headless
+    ./offcut
+
+**App window (Linux).** Needs GTK and WebKit first. Ubuntu or Debian:
 
     sudo apt install ffmpeg libgtk-4-dev libwebkitgtk-6.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
 
@@ -14,18 +33,26 @@ Arch:
 
     sudo pacman -S ffmpeg gtk4 webkitgtk-6.0 gst-plugins-good gst-plugins-bad gst-libav
 
-Then, with Go 1.26 and Node 22 or newer:
+Then `make && make install`, and start `offcut`. Without the GStreamer packages the preview stays black, though exports still work.
 
-    make && make install
-    offcut
+**The rest is set up inside the app:**
 
-The GStreamer packages matter: without them the preview stays black, though exports still work.
-On macOS or Windows run `go mod tidy` before `make`; those two are untested.
+- **ffmpeg**, which reads and writes video. If it is missing, the first screen offers to download it (about 60 MB).
+  On a Mac, use `brew install ffmpeg`.
+- **Captions.** AI tab, Set up captions (about 160 MB, once). Speech is turned into text on your computer and never leaves it.
+  On a Mac, use `pip install openai-whisper`.
+- **An AI helper**, if you want one. Settings shows how to install and sign in to Claude Code or Codex. Both need their own account.
 
-For the agents, install at least one and sign in once in a terminal:
+`offcut setup` shows the same in a terminal. Downloads come from fixed versions, and are refused if their checksum is wrong.
 
-    npm install -g @anthropic-ai/claude-code
-    npm install -g @openai/codex
+## Your first video
+
+1. Press **Open the sample** to try things out, or **Create** and drop in your own files.
+2. Press **Make a first cut** to let the helper build one, or **Put them in order** to start by hand.
+3. Click a clip and type what you want, such as "make this slower and warmer".
+4. Press **Export**.
+
+Offcut starts with the everyday controls. **Advanced**, at the top right, adds keyframes, masks, blending, LUTs, tone and more.
 
 ## Working with an agent
 
@@ -41,19 +68,19 @@ For the agents, install at least one and sign in once in a terminal:
 - Lock a track to keep everyone off it, agents included.
 
 What agents may do: by default Claude can only run `offcut` commands and read files. "Let Claude
-run any command" in the agent settings lifts that. Codex runs in its workspace sandbox with network access,
+run any command" in Settings, More options, lifts that. Codex runs in its workspace sandbox with network access,
 which it needs to reach the app.
 
 ### API proxy
 
-Agent settings, Proxy: set an address and key to send Claude Code or Codex through a local proxy such as
+Settings, More options, Proxy: set an address and key to send Claude Code or Codex through a local proxy such as
 CLIProxyAPI. Claude gets it as `ANTHROPIC_BASE_URL`; Codex as a custom provider that uses the Responses API.
 The key is stored in `~/.config/offcut/settings.json`, readable only by you.
 
 ## Features
 
-- **AI tab:** first cut, cut to the music, captions, tighten talking, grade, vertical version, title design, and a review of
-  your edit. These go to the agent. Quick tools beside them run locally: green screen, lower music under speech, beat markers,
+- **AI tab:** first cut, cut to the music, tighten talking, grade, vertical version, title design, and a review of
+  your edit. These go to the agent. Quick tools beside them run locally: captions, green screen, lower music under speech, beat markers,
   match look, stabilise, smooth slow motion, clean up dark shots, freeze frame.
 - **Titles and SVG graphics:** ten animated templates, your own SVG files, or describe one to the agent. Words and colours are
   editable fields, and the code is one click away.
@@ -86,8 +113,8 @@ app they edit the project in the current folder, so everything from import to ex
 `offcut guide` has every command. `offcut serve trip` gives the full editor in a browser. `offcut undo`
 needs the app or `serve` running, because history is kept in memory.
 
-Transcription (`offcut transcribe`) uses Whisper if it is installed: `pip install openai-whisper`, or
-whisper.cpp with `OFFCUT_WHISPER_MODEL` pointing at a model file.
+`offcut captions auto` writes captions for what is said. `offcut transcribe` prints it with times. Both use the captions download,
+or your own Whisper: `whisper`, or `whisper-cli` with `OFFCUT_WHISPER_MODEL` pointing at a model file.
 
 ## How it stays quick
 
@@ -111,10 +138,12 @@ whisper.cpp with `OFFCUT_WHISPER_MODEL` pointing at a model file.
     internal/render    ffmpeg graphs, effects, segments, exports
     internal/graphic   SVG fields, safety checks, animation, templates
     internal/media     probing, preview copies, waveforms, silence, scenes, beats, stabilising, Whisper
-    internal/app       open project, agent tasks, guide.md (what agents read)
+    internal/app       open project, agent tasks, captions, the sample, guide.md (what agents read)
+    internal/tools     downloads ffmpeg and the captions kit
     internal/cli       every command
     internal/server    local connection for the window, browser and command line
     frontend/src       the interface
 
-A project is a folder: `project.offcut` is readable JSON, source files stay where they are.
+A project is a folder: `project.offcut` is readable JSON, source files stay where they are. Every change is saved at once, and a
+backup in `.offcut` is used if the file is ever damaged.
 Bundled fonts are under the SIL Open Font License (`internal/fonts/OFL.txt`).

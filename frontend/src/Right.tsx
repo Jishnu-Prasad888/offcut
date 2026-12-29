@@ -3,9 +3,11 @@ import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Trash2, P
 import { clock, onTick, seek } from './clock'
 import { at, EASES, keyed, putKey } from './anim'
 import { fields } from './graphic'
-import { agentName, ask, attempt, call, conn, clearLive, edit, eff, findClip, findMedia, set, setLive, smart, toast, undoTask, useS } from './store'
+import { agentName, ask, attempt, call, clearLive, edit, eff, findClip, findMedia, set, setLive, saveSettings, smart, toast, undoTask, useS } from './store'
 import { addEffect, applyLook, applyTrans, FX, LOOKS, TRANS } from './Left'
 import { stopTask } from './Timeline'
+import { choose } from './Picker'
+import { Started } from './Start'
 import type { Clip, Scope, Task } from './types'
 
 export function Right() {
@@ -26,7 +28,8 @@ const dig = (c: any, path: string) => path.split('.').reduce((o, k) => o?.[k], c
 const nest = (path: string, v: unknown): Partial<Clip> => { const [a, b] = path.split('.'); return (b ? { [a]: { [b]: v } } : { [a]: v }) as Partial<Clip> }
 
 function Slider({ clips, path, label, min, max, step = 0.01, reset, show = (v) => v.toFixed(2), prop }: { clips: Clip[]; path: string; label: string; min: number; max: number; step?: number; reset: number; show?: (v: number) => string; prop?: string }) {
-  if (prop && clips.length === 1) return <KeySlider c={clips[0]} {...{ path, label, min, max, step, reset, show, prop }} />
+  const adv = useS((s) => s.settings.advanced)
+  if (prop && clips.length === 1 && (adv || clips[0].keys[prop]?.length)) return <KeySlider c={clips[0]} {...{ path, label, min, max, step, reset, show, prop }} />
   return <PlainSlider {...{ clips, path, label, min, max, step, reset, show }} />
 }
 
@@ -112,7 +115,7 @@ function Words({ c }: { c: Clip }) {
 }
 
 function Inspector() {
-  const p = useS((s) => s.project)!, sel = useS((s) => s.sel), fonts = useS((s) => s.fonts)
+  const p = useS((s) => s.project)!, sel = useS((s) => s.sel), fonts = useS((s) => s.fonts), adv = useS((s) => s.settings.advanced)
   const hits = sel.map((id) => findClip(p, id)).filter((x) => !!x)
   if (!hits.length) return <ProjectPanel />
   const clips = hits.map((h) => h.clip), c = clips[0], m = findMedia(p, c.mediaId)
@@ -134,9 +137,9 @@ function Inspector() {
         <Swatch clips={clips} path="text.color" label="Colour" />
         <div className="row"><Check clips={clips} path="text.bold" label="Bold" /><Check clips={clips} path="text.shadow" label="Shadow" /><Check clips={clips} path="text.box" label="Box" /></div>
         {c.text!.box && <><Swatch clips={clips} path="text.boxColor" label="Box colour" /><Slider clips={clips} path="text.boxOpacity" label="Box strength" min={0} max={1} reset={0.6} show={pct} /></>}
-        <Slider clips={clips} path="text.outline" label="Outline" min={0} max={20} step={0.5} reset={0} show={(v) => String(v)} />
+        {(adv || c.text!.outline > 0) && <Slider clips={clips} path="text.outline" label="Outline" min={0} max={20} step={0.5} reset={0} show={(v) => String(v)} />}
         {c.text!.outline > 0 && <Swatch clips={clips} path="text.outlineColor" label="Outline colour" />}
-        <Slider clips={clips} path="text.lineHeight" label="Line height" min={0.7} max={2} reset={1.15} />
+        {adv && <Slider clips={clips} path="text.lineHeight" label="Line height" min={0.7} max={2} reset={1.15} />}
       </Section>}
       {c.kind === 'color' && <Section title="Colour"><Swatch clips={clips} path="fill" label="Fill" /></Section>}
       {clips.length === 1 && c.graphic && <GraphicPanel key={c.id} c={c} />}
@@ -160,16 +163,16 @@ function Inspector() {
         <Slider clips={clips} path="color.contrast" label="Contrast" min={0.2} max={2} reset={1} show={pct} />
         <Slider clips={clips} path="color.saturation" label="Colour" min={0} max={2.5} reset={1} show={pct} />
         <Slider clips={clips} path="color.temperature" label="Warmth" min={-1} max={1} reset={0} show={pct} />
-        <Slider clips={clips} path="color.hue" label="Hue" min={-180} max={180} step={1} reset={0} show={(v) => `${Math.round(v)}°`} />
+        {adv && <><Slider clips={clips} path="color.hue" label="Hue" min={-180} max={180} step={1} reset={0} show={(v) => `${Math.round(v)}°`} />
         {!drawn && <><Slider clips={clips} path="color.shadows" label="Shadows" min={-1} max={1} reset={0} show={pct} />
         <Slider clips={clips} path="color.highlights" label="Highlights" min={-1} max={1} reset={0} show={pct} />
         <Slider clips={clips} path="color.gamma" label="Mid tones" min={0.4} max={2.5} reset={1} show={pct} /></>}
-        <Slider clips={clips} path="color.sepia" label="Sepia" min={0} max={1} reset={0} show={pct} />
+        <Slider clips={clips} path="color.sepia" label="Sepia" min={0} max={1} reset={0} show={pct} /></>}
         <Slider clips={clips} prop="blur" path="color.blur" label="Blur" min={0} max={60} step={1} reset={0} show={(v) => String(Math.round(v))} />
-        {footage && <Lut clips={clips} />}
+        {footage && (adv || c.lut) && <Lut clips={clips} />}
       </Section>}
       {picture && drawn && !adj && <Section title="Effects" open={false}><Stack clips={clips} only={['shadow', 'shake']} /></Section>}
-      {picture && !adj && <Section title="Crop and mask" open={c.mask.shape !== 'none'}>
+      {picture && !adj && (adv || c.mask.shape !== 'none' || c.blend !== 'normal') && <Section title="Crop and mask" open={c.mask.shape !== 'none'}>
         {!drawn && <>{(['left', 'right', 'top', 'bottom'] as const).map((k) => <Slider key={k} clips={clips} path={`crop.${k}`} label={`Crop ${k}`} min={0} max={0.9} reset={0} show={pct} />)}</>}
         <Pick clips={clips} path="mask.shape" label="Mask" opts={[['none', 'None'], ['rectangle', 'Rectangle'], ['ellipse', 'Circle']]} />
         {c.mask.shape !== 'none' && <>
@@ -184,9 +187,9 @@ function Inspector() {
         <Slider clips={clips} prop="volume" path="volume" label="Volume" min={0} max={2} reset={1} show={pct} />
         {c.volume > 1 && <p className="note">Over 100% is heard in the export, not in this preview.</p>}
         <div className="row"><Check clips={clips} path="muted" label="Mute" /><Check clips={clips} path="denoise" label="Reduce noise" /><Check clips={clips} path="normalize" label="Even out loudness" /><Check clips={clips} path="voice" label="Improve voice" /></div>
-        <Slider clips={clips} path="bass" label="Bass" min={-15} max={15} step={0.5} reset={0} show={(v) => `${v > 0 ? '+' : ''}${v}`} />
+        {adv && <><Slider clips={clips} path="bass" label="Bass" min={-15} max={15} step={0.5} reset={0} show={(v) => `${v > 0 ? '+' : ''}${v}`} />
         <Slider clips={clips} path="treble" label="Treble" min={-15} max={15} step={0.5} reset={0} show={(v) => `${v > 0 ? '+' : ''}${v}`} />
-        <Slider clips={clips} path="pan" label="Left, right" min={-1} max={1} reset={0} show={pct} />
+        <Slider clips={clips} path="pan" label="Left, right" min={-1} max={1} reset={0} show={pct} /></>}
         {(c.denoise || c.normalize || c.voice || c.bass !== 0 || c.treble !== 0 || c.pan !== 0) && <p className="note">Tone, noise, loudness, voice and left or right are heard in the export, not in this preview.</p>}
       </Section>}
       <Section title="Timing">
@@ -196,6 +199,7 @@ function Inspector() {
         {(picture || c.transition.type !== 'none') && <label className="pick"><span>Enters with</span><select value={c.transition.type} onChange={(e) => applyTrans(clips.map((k) => k.id), e.target.value, c.transition.duration || 0.5)}><option value="none">A straight cut</option>{TRANS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>}
         {c.transition.type !== 'none' && <Slider clips={clips} path="transition.duration" label="For" min={0.1} max={3} step={0.1} reset={0.5} show={sec} />}
       </Section>
+      {!adv && <button className="wide" title="Keyframes, masks, blending, tone and more" onClick={() => saveSettings({ advanced: true })}>Show all controls</button>}
     </div>
   )
 }
@@ -235,7 +239,7 @@ function GreenScreen({ clips }: { clips: Clip[] }) {
 
 function Lut({ clips }: { clips: Clip[] }) {
   const v = clips[0].lut
-  const pick = async () => { const p = conn.native ? (await attempt(call<{ path: string }>('/api/native', { what: 'lut' })))?.path : window.prompt('Full path of a .cube file'); if (p) edit([{ op: 'clip.set', ids: clips.map((c) => c.id), set: { lut: p } }], 'Apply LUT') }
+  const pick = async () => { const [p] = await choose('lut', 'Choose a .cube file'); if (p) edit([{ op: 'clip.set', ids: clips.map((c) => c.id), set: { lut: p } }], 'Apply LUT') }
   return <div className="pick"><span>LUT</span>{v ? <><b className="lutname" title={v}>{v.split('/').pop()}</b><button aria-label="Remove LUT" onClick={() => edit([{ op: 'clip.set', ids: clips.map((c) => c.id), set: { lut: '' } }], 'Remove LUT')}><X /></button></> : <button onClick={pick}>Choose a .cube file</button>}</div>
 }
 
@@ -270,15 +274,16 @@ function Speed({ clips }: { clips: Clip[] }) {
 
 export const SHAPES: [string, number, number][] = [['Wide 16:9', 1920, 1080], ['Tall 9:16', 1080, 1920], ['Square 1:1', 1080, 1080], ['Portrait 4:5', 1080, 1350], ['Wide 4K', 3840, 2160]]
 function ProjectPanel() {
-  const p = useS((s) => s.project)!, history = useS((s) => s.history)
+  const p = useS((s) => s.project)!, history = useS((s) => s.history), adv = useS((s) => s.settings.advanced)
   return (
     <div className="scroll">
+      <Started />
       <p className="note">Select a clip to change it.</p>
       <Section title="Project">
         <label className="pick"><span>Name</span><input defaultValue={p.name} key={p.name} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur() }} onBlur={(e) => e.target.value.trim() && e.target.value !== p.name && edit([{ op: 'project.set', set: { name: e.target.value.trim() } }])} /></label>
         <label className="pick"><span>Shape</span><select value={`${p.width}x${p.height}`} onChange={(e) => { const [w, h] = e.target.value.split('x').map(Number); edit([{ op: 'project.set', set: { width: w, height: h } }], 'Change shape') }}>
           {!SHAPES.some(([, w, h]) => w === p.width && h === p.height) && <option value={`${p.width}x${p.height}`}>{p.width} by {p.height}</option>}{SHAPES.map(([n, w, h]) => <option key={n} value={`${w}x${h}`}>{n}</option>)}</select></label>
-        <label className="pick"><span>Frames a second</span><select value={p.fps} onChange={(e) => edit([{ op: 'project.set', set: { fps: +e.target.value } }], 'Change frame rate')}>{[...new Set([24, 25, 30, 50, 60, p.fps])].sort((a, b) => a - b).map((f) => <option key={f}>{f}</option>)}</select></label>
+        {adv && <label className="pick"><span>Frames a second</span><select value={p.fps} onChange={(e) => edit([{ op: 'project.set', set: { fps: +e.target.value } }], 'Change frame rate')}>{[...new Set([24, 25, 30, 50, 60, p.fps])].sort((a, b) => a - b).map((f) => <option key={f}>{f}</option>)}</select></label>}
       </Section>
       <Section title="History">
         <ol className="hist">{[...history].reverse().slice(0, 60).map((h) => <li key={h.id} className={(h.undone ? 'undone ' : '') + (h.actor.name === 'you' ? '' : 'agent')}><span>{h.actor.name === 'you' ? 'You' : agentName(h.actor.name)}</span>{h.label}</li>)}</ol>
@@ -304,7 +309,7 @@ function Agent() {
       <div className="scroll" ref={list}>
         {!tasks.length && <div className="agentempty">
           <p><b>Ask for a first cut, a title, or a fix.</b> Keep editing while {agentName(settings.agent)} works. Its changes appear on the timeline as they happen, and you can take them back without losing yours.</p>
-          {(project!.media.length ? ['Make a 30 second highlight from everything I imported', 'Remove the silences and add captions', 'Turn this into a vertical short'] : ['How do I start?']).map((i) => <button key={i} onClick={() => setV(i)}>{i}</button>)}
+          {(project!.media.length ? ['Make a 30 second highlight from everything I imported', 'Remove the silences', 'Turn this into a vertical short'] : ['How do I start?']).map((i) => <button key={i} onClick={() => setV(i)}>{i}</button>)}
         </div>}
         {tasks.map((t) => <TaskCard key={t.id} t={t} />)}
       </div>
@@ -317,8 +322,9 @@ function Agent() {
   )
 }
 
+const SIGNIN = /log ?in|sign ?in|authenticat|unauthorized|api key|\b401\b/i
 function TaskCard({ t }: { t: Task }) {
-  const history = useS((s) => s.history), dir = useS((s) => s.dir)
+  const history = useS((s) => s.history), dir = useS((s) => s.dir), adv = useS((s) => s.settings.advanced)
   const [v, setV] = useState('')
   const [steps, setSteps] = useState(false)
   const mine = history.filter((h) => h.actor.task === t.id), on = mine.filter((h) => !h.undone).length
@@ -337,7 +343,8 @@ function TaskCard({ t }: { t: Task }) {
         {dos > 0 && <button onClick={() => setSteps(!steps)}>{steps ? 'Hide steps' : `${dos} ${dos === 1 ? 'step' : 'steps'}`}</button>}
         {on > 0 && <button onClick={() => undoTask(t.id, false)} title="Take back only this request. Your own edits stay"><Undo2 /> Undo {on === 1 ? 'its change' : `its ${on} changes`}</button>}
         {!run && mine.length > 0 && on === 0 && <button onClick={() => undoTask(t.id, true)}><RotateCcw /> Put back</button>}
-        {!run && t.resume && <button onClick={copy} title="Copy a command that continues this conversation in a terminal"><Terminal /> Terminal</button>}
+        {t.status === 'failed' && SIGNIN.test(t.log.at(-1)?.text ?? '') && <button onClick={() => set({ dialog: 'settings' })}>Fix the sign-in</button>}
+        {!run && adv && t.resume && <button onClick={copy} title="Copy a command that continues this conversation in a terminal"><Terminal /> Terminal</button>}
       </div>
       {!run && <input value={v} placeholder="Reply to continue" aria-label="Reply" onChange={(e) => setV(e.target.value)} onKeyDown={async (e) => { e.stopPropagation(); if (e.key === 'Enter' && v.trim() && (await ask(v, { at: clock.t }, t.id))) setV('') }} />}
     </article>

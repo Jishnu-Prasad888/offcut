@@ -6,13 +6,14 @@ import '@fontsource/hanken-grotesk/500.css'
 import '@fontsource/hanken-grotesk/700.css'
 import './style.css'
 import { clock, seek, toggle } from './clock'
-import { attempt, call, connect, conn, dismiss, edit, flipTheme, get, length, set, undo, useS } from './store'
+import { attempt, call, connect, conn, dismiss, edit, flipTheme, get, length, saveSettings, set, undo, useS } from './store'
 import { FontFaces, Monitor } from './Monitor'
 import { removeSel, splitHere, Timeline } from './Timeline'
 import { Left } from './Left'
 import { Right } from './Right'
 import { ExportDialog, KeysDialog, SettingsDialog } from './Dialogs'
 import { Welcome } from './Welcome'
+import { Picker } from './Picker'
 
 // The native runtime enables file drops from the desktop. It only exists in the app window.
 if (conn.native) import('@wailsio/runtime')
@@ -56,7 +57,7 @@ class Guard extends Component<{ children: ReactNode }, { err?: string }> {
 }
 
 function Editor() {
-  const p = useS((s) => s.project)!, dialog = useS((s) => s.dialog), online = useS((s) => s.online)
+  const p = useS((s) => s.project)!, dialog = useS((s) => s.dialog), online = useS((s) => s.online), unsaved = useS((s) => s.unsaved)
   const busy = useS((s) => s.exports.find((x) => x.status === 'running'))
   const [l, setL] = useState(318), [r, setR] = useState(312), [h, setH] = useState(() => Math.round(Math.min(340, window.innerHeight * 0.4)))
   const lim = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
@@ -68,11 +69,12 @@ function Editor() {
         <b className="pname">{p.name}</b>
         <button title="Undo your last edit (Ctrl+Z)" aria-label="Undo" onClick={() => undo()}><Undo2 /></button>
         <button title="Redo (Ctrl+Shift+Z)" aria-label="Redo" onClick={() => undo(true)}><Redo2 /></button>
-        {!online && <span className="off">Reconnecting</span>}
+        {!online ? <span className="off">Reconnecting</span> : unsaved && <span className="off" title={unsaved}>Not saved. Trying again</span>}
         <span className="grow" />
+        <ModeButton />
         <ThemeButton />
         <button title="Keyboard shortcuts" aria-label="Keyboard shortcuts" onClick={() => set({ dialog: 'keys' })}><Keyboard /></button>
-        <button title="Agent settings" aria-label="Agent settings" onClick={() => set({ dialog: 'settings' })}><Cog /></button>
+        <button title="Settings" aria-label="Settings" onClick={() => set({ dialog: 'settings' })}><Cog /></button>
         <button className="go" onClick={() => { toggle(false); set({ dialog: 'export' }) }}><Share /> {busy ? `Exporting ${Math.round(busy.progress * 100)}%` : 'Export'}</button>
       </header>
       <Guard><Left /></Guard><Split dir="x" onDrag={(d) => setL((v) => lim(v + d, 250, 560))} />
@@ -82,6 +84,12 @@ function Editor() {
       {dialog === 'export' && <ExportDialog />}{dialog === 'settings' && <SettingsDialog />}{dialog === 'keys' && <KeysDialog />}
     </div>
   )
+}
+
+/** Simple hides the controls most videos never need. Nothing is lost by switching. */
+function ModeButton() {
+  const adv = useS((s) => s.settings.advanced)
+  return <div className="seg mode" role="radiogroup" aria-label="How many controls to show">{([[false, 'Simple'], [true, 'Advanced']] as const).map(([v, n]) => <button key={n} role="radio" aria-checked={adv === v} title={v ? 'Show every control' : 'Show the everyday controls'} onClick={() => saveSettings({ advanced: v })}>{n}</button>)}</div>
 }
 
 function ThemeButton() {
@@ -97,6 +105,6 @@ function Toasts() {
 function App() {
   const ready = useS((s) => s.ready), open = useS((s) => s.open)
   useEffect(() => { connect() }, [])
-  return <div className="app" data-file-drop-target><FontFaces />{!ready ? null : open ? <Editor /> : <Welcome />}<Toasts /></div>
+  return <div className="app" data-file-drop-target><FontFaces />{!ready ? null : open ? <Editor /> : <Welcome />}<Picker /><Toasts /></div>
 }
 createRoot(document.getElementById('root')!).render(<App />)

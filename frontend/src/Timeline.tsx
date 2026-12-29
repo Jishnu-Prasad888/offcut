@@ -420,7 +420,7 @@ export function Timeline() {
             {marq && <div className="marq" style={{ left: marq.x0, top: marq.y0, width: marq.x1 - marq.x0, height: marq.y1 - marq.y0 }} />}
             <div className="snapline" ref={snapLine} />
             <div className="playhead" ref={head}><i /></div>
-            {len === 0 && <div className="tlempty" style={{ left: view.x }}>Drag media here, or double-click it to choose the best part first.</div>}
+            {len === 0 && p.media.length > 0 && <div className="tlempty" style={{ left: view.x }}>Drag media here, or double-click it to choose the best part first.</div>}
           </div>
         </div>
         {showAsk && spot && (
@@ -448,6 +448,7 @@ export function removeSel(rip: boolean) {
 }
 
 function Tools({ one }: { one?: Clip }) {
+  const advanced = useS((s) => s.settings.advanced)
   const { tool, snap, ripple, sel, range, project } = useS()
   const T = ({ id, icon, label }: { id: typeof tool; icon: React.ReactNode; label: string }) => <button aria-pressed={tool === id} title={label} aria-label={label} onClick={() => set({ tool: id })}>{icon}</button>
   const some = sel.length > 0 || !!range
@@ -461,11 +462,11 @@ function Tools({ one }: { one?: Clip }) {
         <button disabled={!some} title="Delete, leave the gap (Delete)" aria-label="Delete, leave the gap" onClick={() => removeSel(false)}><Trash2 /></button>
         <button title="Add a title at the playhead" onClick={() => edit([{ op: 'text.add', text: 'Your title', at: clock.t }]).then((r) => r && set({ sel: r[0], right: 'edit' }))}><Type /> Title</button>
         {m?.kind === 'video' && m.hasAudio && !one?.muted && <button title="Put the sound on its own track" onClick={() => edit([{ op: 'clip.detach', id: one!.id }])}><Unlink /> Detach sound</button>}
-        <button title="Close every gap on V1" aria-label="Close gaps" onClick={() => edit([{ op: 'gaps.close' }])}><AudioLines /></button>
+        <button title="Close every gap between clips" aria-label="Close gaps" onClick={() => edit([{ op: 'gaps.close' }])}><AudioLines /></button>
       </div>
       <span className="grow" />
       <div className="grp">
-        <button aria-pressed={ripple} title="Trimming moves everything after it on the track" onClick={() => set({ ripple: !ripple })}>Ripple</button>
+        {advanced && <button aria-pressed={ripple} title="Trimming moves everything after it on the track" onClick={() => set({ ripple: !ripple })}>Ripple</button>}
         <button aria-pressed={snap} title="Snap to edges, markers and the playhead. Hold Alt to skip" aria-label="Snap" onClick={() => set({ snap: !snap })}><Magnet /></button>
         <button title="Zoom out (-)" aria-label="Zoom out" onClick={() => window.dispatchEvent(new CustomEvent('tl-zoom', { detail: 1 / 1.4 }))}><ZoomOut /></button>
         <button title="Show the whole edit (Shift+Z)" onClick={() => window.dispatchEvent(new CustomEvent('tl-zoom', { detail: 0 }))}>Fit</button>
@@ -475,12 +476,16 @@ function Tools({ one }: { one?: Clip }) {
   )
 }
 
+/** V1 means little to a newcomer. Named tracks keep their name. */
+const trackName = (t: Track, adv: boolean) => (adv || t.name !== t.id ? t.name : t.id.replace(/^V/, 'Video ').replace(/^A/, 'Sound '))
+
 function TrackHead({ t, top }: { t: Track; top: number }) {
+  const adv = useS((s) => s.settings.advanced)
   const [name, setName] = useState<string | null>(null)
   const put = (o: Record<string, unknown>) => edit([{ op: 'track.set', id: t.id, set: o }])
   return (
     <div className="thead" style={{ top, height: heightOf(t) }}>
-      {name === null ? <span onDoubleClick={() => setName(t.name)} title="Double-click to rename">{t.name}</span>
+      {name === null ? <span onDoubleClick={() => setName(t.name)} title="Double-click to rename">{trackName(t, adv)}</span>
         : <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { if (name.trim() && name !== t.name) put({ name: name.trim() }); setName(null) }} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setName(null) }} />}
       <div>
         {t.kind === 'video' && <button aria-pressed={t.hidden} aria-label={t.hidden ? 'Show track' : 'Hide track'} title={t.hidden ? 'Show' : 'Hide'} onClick={() => put({ hidden: !t.hidden })}>{t.hidden ? <EyeOff /> : <Eye />}</button>}

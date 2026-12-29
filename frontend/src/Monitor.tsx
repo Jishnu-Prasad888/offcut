@@ -7,6 +7,7 @@ import { needsGL, Painter } from './gl'
 import { fill as fillSVG } from './graphic'
 import type { Clip, Font, Op, Media, Project, Track } from './types'
 import { AskBox } from './AskBox'
+import { NextStep } from './Start'
 import { useSyncExternalStore } from 'react'
 
 const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v))
@@ -424,7 +425,7 @@ function EditMonitor() {
               <AskBox scope={{ region, at: clock.t, clips: get().sel }} hint="What should change here?" auto onClose={() => set({ region: null, tool: 'select' })} />
             </div>
           )}
-          {len === 0 && <div className="empty">Import something, then drag it to the timeline.</div>}
+          {len === 0 && <div className="empty" onPointerDown={(e) => e.stopPropagation()}><NextStep /></div>}
         </div>
       </div>
       <div className="transport">
@@ -438,7 +439,7 @@ function EditMonitor() {
           <Record />
           <button title="Repeat the selected time" aria-pressed={loop} onClick={() => setLoop(!loop)}><Repeat /></button>
         </div>
-        <button className="pointbtn" aria-pressed={tool === 'point'} title="Draw a box on the picture and say what to change (P)" onClick={() => { toggle(false); set({ tool: tool === 'point' ? 'select' : 'point', region: null }) }}><Crosshair /> Point at picture</button>
+        <button className="pointbtn" aria-label="Point at picture" aria-pressed={tool === 'point'} title="Draw a box on the picture and say what to change (P)" onClick={() => { toggle(false); set({ tool: tool === 'point' ? 'select' : 'point', region: null }) }}><Crosshair /><span>Point at picture</span></button>
         <span className="tc dim">{fmt(len, p.fps)}</span>
       </div>
     </section>

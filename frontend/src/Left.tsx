@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, Blend, FileCode2, FileVideo, Film, FolderPlus, Image as Img, Layers, Music, Palette, Search, Sparkles, Trash2, Type, Wand2 } from 'lucide-react'
 import { clock } from './clock'
-import { agentName, ask, attempt, call, conn, edit, findClip, findMedia, importPaths, mediaUrl, set, short, smart, toast, useS } from './store'
+import { agentName, ask, attempt, call, conn, edit, findClip, findMedia, importPaths, length, mediaUrl, set, setUpTool, short, smart, toast, useS } from './store'
 import { fill as fillSVG } from './graphic'
 import { dragIn } from './Timeline'
+import { choose } from './Picker'
+import { FIRST_CUT, inOrder } from './Start'
 import type { Media, Op, Template } from './types'
 
 export async function pickFiles() {
-  if (conn.native) { const r = await attempt(call<{ paths: string[] }>('/api/native', { what: 'files' })); if (r?.paths?.length) importPaths(r.paths) }
-  else { const p = window.prompt('Full path of a file or folder to import'); if (p) importPaths([p]) }
+  importPaths(await choose('files', 'Import videos, photos and music'))
 }
 
 const TITLES: { name: string; css: React.CSSProperties; text: string; set: Record<string, unknown> }[] = [
@@ -45,7 +46,7 @@ const addAtHead = (op: Op) => edit([{ ...op, at: clock.t }]).then((r) => r && se
 /** One-press jobs. Local ones run straight away; the rest are requests to the agent. */
 type Job = { name: string; about: string; run: () => void; off?: string }
 function Smart() {
-  const { sel, project, recording, process, settings } = useS()
+  const { sel, project, recording, process, settings, tools, agents } = useS()
   const p = project!
   const agent = agentName(settings.agent)
   const one = sel.length ? findClip(p, sel[0]) : undefined
@@ -55,8 +56,14 @@ function Smart() {
   const sound = m && (m.kind === 'audio' || m.hasAudio) ? undefined : 'Select a clip with sound first'
   const tell = (t: string) => ask(t, sel.length ? { clips: sel, at: clock.t } : { at: clock.t }).then((ok) => ok && set({ right: 'agent' }))
   const proc = (kind: string) => () => { toast('Working on it. You can keep editing.'); set({ process: { id: sel[0], kind, progress: 0 } }); smart('process', { id: sel[0], kind }).then(() => set({ process: null })) }
-  const need = p.media.length ? undefined : 'Import something first'
+  const need = p.media.length ? undefined : 'Import something first', noAgent = agents[settings.agent] ? undefined : `Set up ${agent} first`
+  const kit = tools.find((t) => t.id === 'captions')
+  const speech = p.tracks.some((t) => t.clips.some((c) => { const x = findMedia(p, c.mediaId); return x && (x.kind === 'audio' || x.hasAudio) }))
+  const caption = () => { set({ process: { id: '', kind: 'captions', progress: 0 } }); smart('captions').then((r) => { set({ process: null }); if (r) toast(`Added ${r.count} ${r.count === 1 ? 'caption' : 'captions'}. Click one to fix its words.`) }) }
   const quick: Job[] = [
+    kit && !kit.ready ? { name: kit.busy ? 'Setting up captions' : 'Set up captions', about: kit.busy ? `${Math.round(kit.progress * 100)}% downloaded` : kit.error ?? `A one-time ${Math.round(kit.size / 1e6)} MB download. Works offline after that`, off: kit.busy ? `${Math.round(kit.progress * 100)}% downloaded` : kit.available ? undefined : 'Install Whisper to use captions. See the README', run: () => setUpTool('captions').then((ok) => ok && toast('Captions are ready to use')) }
+      : { name: 'Add captions', about: 'Writes what is said, replacing old captions', off: process ? 'Busy with something else' : speech ? undefined : 'Put a clip with sound on the timeline first', run: caption },
+    { name: 'Put everything in order', about: 'One clip after another, music underneath', off: need ?? (length(p) ? 'For an empty timeline' : undefined), run: inOrder },
     { name: 'Remove green screen', about: 'Finds the colour by itself', off: pic, run: () => smart('greenscreen', { id: sel[0] }).then((r) => r && set({ right: 'edit' })) },
     { name: 'Lower music under speech', about: 'Select the music', off: sound, run: () => smart('duck', { id: sel[0] }).then((r) => r && toast(`Lowered in ${r.count} ${r.count === 1 ? 'place' : 'places'}`)) },
     { name: 'Mark the beat', about: 'Markers on every fourth beat, for snapping cuts', off: sound, run: () => smart('beats', { id: sel[0] }) },
@@ -67,21 +74,22 @@ function Smart() {
     { name: 'Freeze this frame', about: 'Holds the frame at the playhead for 2 seconds', off: video, run: () => edit([{ op: 'clip.freeze', id: sel[0], at: clock.t }]) },
   ]
   const big: Job[] = [
-    { name: 'Make a first cut', about: 'Watches everything you imported and builds an edit', off: need, run: () => tell('Look at all the media, choose the best parts and build a well paced first cut on the timeline with a title, transitions where they help, and music lowered under speech if there is music.') },
+    { name: 'Make a first cut', about: 'Watches everything you imported and builds an edit', off: need, run: () => tell(FIRST_CUT) },
     { name: 'Cut to the music', about: 'Lines cuts up with the beat', off: need, run: () => tell('Find the beat of the music on the timeline and re-time the video cuts so they land on beats. Vary the shot lengths.') },
-    { name: 'Caption what is said', about: 'Needs Whisper installed', off: need, run: () => tell('Transcribe the speech and add captions that match what is said, short lines, timed well.') },
     { name: 'Tighten the talking', about: 'Cuts silences and slow starts', off: need, run: () => tell('Cut the silences and dead time out of the talking parts, keep it natural, and hide the jump cuts with small punch-ins.') },
     { name: 'Grade the whole video', about: 'Evens out shots, then adds a look', off: need, run: () => tell('Match the look of the shots to each other, then give the whole video a tasteful cinematic grade with an adjustment.') },
     { name: 'Make it vertical', about: 'Reframes for Reels and Shorts', off: need, run: () => tell('Turn this into a 1080x1920 vertical video. Reframe every shot so the subject stays in view, and move and resize titles so they fit.') },
     { name: 'Design the titles', about: 'Animated graphics in one style', off: need, run: () => tell('Design a matching set of animated SVG graphics for this video: an opening title, and lower thirds or labels where they help. Pick fonts and colours that suit the footage, and make the words editable fields.') },
     { name: 'Check my edit', about: 'Looks for mistakes and suggests fixes', off: need, run: () => tell('Review the whole edit: flash frames, gaps, black frames, titles off screen or too short to read, uneven sound. Fix only clear mistakes and tell me what else you would improve.') },
   ]
+  for (const j of big) j.off ??= noAgent
   const list = (js: Job[]) => js.map((j) => <button key={j.name} className="job" disabled={!!j.off} title={j.off} onClick={j.run}><b>{j.name}</b><span>{j.off ?? j.about}</span></button>)
   return <div className="scroll jobs">
-    {process && <div className="busy"><progress value={process.progress} max={1} />{({ stabilize: 'Steadying', 'smooth-slow': 'Making in-between frames', 'denoise-video': 'Cleaning', upscale: 'Upscaling' } as any)[process.kind]}</div>}
+    {process && <div className="busy"><progress value={process.progress} max={1} />{({ captions: 'Listening for speech', stabilize: 'Steadying', 'smooth-slow': 'Making in-between frames', 'denoise-video': 'Cleaning', upscale: 'Upscaling' } as any)[process.kind]}</div>}
     {recording && <p className="note">Recording. Press the microphone again to stop.</p>}
-    <h4>{agent} does it</h4>{list(big)}
-    <h4>Quick tools</h4>{list(quick)}
+    <h4>Quick tools</h4>{list(quick.slice(0, 2))}
+    <h4>{agent} does it</h4>{!agents[settings.agent] && <button className="wide" onClick={() => set({ dialog: 'settings' })}>Set up {agent}</button>}{list(big)}
+    <h4>For the selected clip</h4>{list(quick.slice(2))}
   </div>
 }
 

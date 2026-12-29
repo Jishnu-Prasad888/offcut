@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import type { Template, Assets, Clip, Entry, Export, Font, Media, Op, Preset, Project, Region, Scope, Settings, Task, Track, Update } from './types'
+import type { Pick } from './Picker'
+import type { Tool, Template, Assets, Clip, Entry, Export, Font, Media, Op, Preset, Project, Region, Scope, Settings, Task, Track, Update } from './types'
 
 declare global { interface Window { OFFCUT?: { url: string; token: string; native: boolean } } }
 export const conn = window.OFFCUT ?? { url: 'http://127.0.0.1:7777', token: 'dev', native: false }
@@ -14,14 +15,14 @@ type State = {
   live: Record<string, Partial<Clip>>
   pps: number; tool: 'select' | 'cut' | 'time' | 'point'; ripple: boolean; snap: boolean
   source: string | null; right: 'edit' | 'agent'; dialog: null | 'export' | 'settings' | 'keys'; touched: Record<string, number>; askOff: string
-  toasts: Toast[]; theme: 'light' | 'dark'
+  toasts: Toast[]; theme: 'light' | 'dark'; tools: Tool[]; picker: Pick | null; unsaved: string
 }
 export const useS = create<State>(() => ({
   ready: false, open: false, dir: '', project: null, rev: 0, history: [], assets: {}, tasks: [], exports: [],
-  settings: { agent: 'claude', claudePath: '', codexPath: '', claudeModel: '', codexModel: '', allowShell: false, proxyUrl: '', proxyKey: '', theme: '', recents: [] },
+  settings: { agent: 'claude', claudePath: '', codexPath: '', claudeModel: '', codexModel: '', allowShell: false, proxyUrl: '', proxyKey: '', theme: '', advanced: false, started: false, recents: [] },
   agents: {}, graphics: [], widths: {}, process: null, recording: false, fonts: [], presets: [], recents: [], home: '', ffmpeg: true, online: true,
   sel: [], range: null, region: null, live: {}, pps: 60, tool: 'select', ripple: false, snap: true,
-  source: null, right: 'edit', dialog: null, touched: {}, askOff: '', toasts: [], theme: 'dark',
+  source: null, right: 'edit', dialog: null, touched: {}, askOff: '', toasts: [], theme: 'dark', tools: [], picker: null, unsaved: '',
 }))
 export const set = useS.setState
 export const get = useS.getState
@@ -36,9 +37,20 @@ export function applyTheme() {
 }
 system.addEventListener('change', applyTheme)
 export async function flipTheme() {
-  const s = { ...get().settings, theme: get().theme === 'dark' ? 'light' : 'dark' }
-  set({ settings: s }); applyTheme()
-  await attempt(call('/api/settings', s))
+  await saveSettings({ theme: get().theme === 'dark' ? 'light' : 'dark' })
+}
+/** Changes some settings at once, on screen first. */
+export async function saveSettings(patch: Partial<Settings>) {
+  const s = { ...get().settings, ...patch }
+  set({ settings: s, ...(patch.advanced === false ? { ripple: false } : {}) }); applyTheme()
+  const r = await attempt(call('/api/settings', s))
+  if (r) set({ agents: r.agents })
+}
+/** Downloads ffmpeg or the captions kit. True once it can be used. */
+export async function setUpTool(id: string) {
+  const r = await attempt(call<{ tools: Tool[]; ffmpeg: boolean }>('/api/tools/install', { id }))
+  if (r) set({ tools: r.tools, ffmpeg: r.ffmpeg })
+  return !!r
 }
 
 let toastId = 0
@@ -109,9 +121,9 @@ function applyUpdate(u: Update) {
 export async function load() {
   const j = await attempt(call('/api/state'))
   if (!j) { set({ online: false }); setTimeout(load, 1500); return }
-  const base = { ready: true, online: true, settings: j.settings, agents: j.agents, graphics: j.graphics, widths: j.widths, fonts: j.fonts, presets: j.presets, recents: j.recents ?? [], home: j.home, ffmpeg: j.ffmpeg }
+  const base = { ready: true, online: true, settings: j.settings, agents: j.agents, graphics: j.graphics, widths: j.widths, fonts: j.fonts, presets: j.presets, recents: j.recents ?? [], home: j.home, ffmpeg: j.ffmpeg, tools: j.tools ?? [] }
   set({ settings: j.settings }); applyTheme()
-  if (!j.open) { set({ ...base, open: false, project: null, rev: 0, dir: '' }); return }
+  if (!j.open) { set({ ...base, open: false, project: null, rev: 0, dir: '', dialog: null, unsaved: '' }); return }
   const other = get().dir !== j.dir
   set({ ...base, open: true, dir: j.dir, assets: Object.fromEntries(j.assets.map((a: Assets) => [a.media, a])), tasks: j.tasks, exports: j.exports, rev: 0, ...(other ? { sel: [], range: null, source: null, live: {} } : {}) })
   applyUpdate(j.update)
@@ -127,6 +139,12 @@ export function connect() {
     else if (e.type === 'task') putTask(e.data)
     else if (e.type === 'export') set((s) => ({ exports: s.exports.some((x) => x.id === e.data.id) ? s.exports.map((x) => (x.id === e.data.id ? e.data : x)) : [...s.exports, e.data] }))
     else if (e.type === 'process') set({ process: e.data.done ? null : e.data })
+    else if (e.type === 'tool') set((s) => ({ tools: s.tools.map((t) => (t.id === e.data.id ? e.data : t)) }))
+    else if (e.type === 'saved') {
+      if (e.data.error) toast('Your latest changes could not be saved. Check that the disk is not full.', 'error')
+      else if (get().unsaved) toast('Saved again')
+      set({ unsaved: e.data.error })
+    }
     else if (e.type === 'opened') load()
     else if (e.type === 'dropped') importPaths(e.data)
   }

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { Check, Copy, X } from 'lucide-react'
 import { clock } from './clock'
-import { attempt, call, conn, length, set, short, useS } from './store'
+import { attempt, call, conn, get, length, set, short, toast, useS } from './store'
+import { ToolRow } from './Start'
 import type { Export, Settings } from './types'
 
 function Dialog({ title, children }: { title: string; children: React.ReactNode }) {
@@ -46,16 +47,41 @@ export function ExportDialog() {
   )
 }
 
+/** Walks through the parts of the agent's setup that Offcut cannot do for you. */
+function AgentSteps({ agent, state, check }: { agent: string; state: string; check: () => void }) {
+  const win = navigator.userAgent.includes('Windows'), name = agent === 'claude' ? 'Claude Code' : 'Codex'
+  const install = agent === 'codex' ? 'npm install -g @openai/codex' : win ? 'irm https://claude.ai/install.ps1 | iex' : 'curl -fsSL https://claude.ai/install.sh | bash'
+  const login = agent === 'codex' ? 'codex login' : 'claude auth login'
+  const Cmd = ({ c }: { c: string }) => <div className="cmd"><code>{c}</code><button onClick={() => navigator.clipboard.writeText(c).then(() => toast('Copied. Paste it in a terminal and press Enter.'), () => toast(c))}><Copy /> Copy</button></div>
+  if (!state) return <p className="note">Checking {name}</p>
+  if (state === 'in') return <p className="ok"><Check /> {name} is ready to help</p>
+  if (state === 'unknown') return <p className="note">{name} is installed. If it does not answer, sign in with <code>{login}</code> in a terminal.</p>
+  return <div className="steps">
+    <p className="note">{state === 'missing' ? `${name} is a separate program, and needs an account with ${agent === 'claude' ? 'Anthropic' : 'OpenAI'}. Editing by hand and captions work without it.` : `${name} is installed but not signed in.`}</p>
+    {state === 'missing' && <><b>1. Install it from a terminal{win && agent === 'claude' ? ' (PowerShell)' : ''}</b><Cmd c={install} /></>}
+    <b>{state === 'missing' ? '2. Sign in' : 'Sign in from a terminal'}</b><Cmd c={login} />
+    <button onClick={check}>Check again</button>
+  </div>
+}
+
 export function SettingsDialog() {
   const init = useS((s) => s.settings), agents = useS((s) => s.agents)
   const [s, setS] = useState<Settings>(init)
+  const [state, setState] = useState('')
+  const check = async () => { setState(''); const r = await attempt(call<{ state: string }>('/api/agent/check', { agent: s.agent })); if (r) { setState(r.state); set({ agents: { ...get().agents, [s.agent]: r.state !== 'missing' } }) } }
+  useEffect(() => { check() }, [s.agent])
   const T = ({ k, label, hint, type }: { k: keyof Settings; label: string; hint?: string; type?: string }) => <label className="field"><span>{label}</span><input type={type ?? 'text'} autoComplete="off" value={s[k] as string} placeholder={hint} onChange={(e) => setS({ ...s, [k]: e.target.value })} /></label>
-  const save = async () => { const r = await attempt(call('/api/settings', s)); if (r) set({ settings: r.settings, agents: r.agents, dialog: null }) }
+  const save = async () => { const now = get().settings, r = await attempt(call('/api/settings', { ...s, theme: now.theme, advanced: now.advanced, started: now.started })); if (r) set({ settings: r.settings, agents: r.agents, dialog: null }) }
   return (
-    <Dialog title="Agent settings">
+    <Dialog title="Settings">
       <div className="settings">
+        <h3>On this computer</h3>
+        <ToolRow id="ffmpeg" name="Video engine" about="ffmpeg, which reads and exports video" />
+        <ToolRow id="captions" name="Captions" about="Turns speech into text. Works offline" />
+        <h3>AI helper</h3>
         <div className="seg" role="radiogroup" aria-label="Agent">{(['claude', 'codex'] as const).map((a) => <button key={a} role="radio" aria-checked={s.agent === a} onClick={() => setS({ ...s, agent: a })}><b>{a === 'claude' ? 'Claude Code' : 'Codex'}</b><span>{agents[a] ? 'Installed' : 'Not found'}</span></button>)}</div>
-        {!agents[s.agent] && <p className="note">Install it, then sign in once in a terminal:<br /><code>{s.agent === 'claude' ? 'npm install -g @anthropic-ai/claude-code' : 'npm install -g @openai/codex'}</code></p>}
+        <AgentSteps agent={s.agent} state={state} check={check} />
+        <details open={!!(s.proxyUrl || s.claudePath || s.codexPath || s.claudeModel || s.codexModel || s.allowShell)}><summary>More options</summary><div className="settings">
         {T({ k: s.agent === 'claude' ? 'claudePath' : 'codexPath', label: 'Program', hint: 'Found automatically' })}
         {T({ k: s.agent === 'claude' ? 'claudeModel' : 'codexModel', label: 'Model', hint: 'Its default' })}
         <label className="check"><input type="checkbox" checked={s.allowShell} onChange={(e) => setS({ ...s, allowShell: e.target.checked })} />Let Claude run any command, not only editing ones</label>
@@ -64,6 +90,7 @@ export function SettingsDialog() {
         {T({ k: 'proxyUrl', label: 'Address', hint: 'http://127.0.0.1:8317' })}
         {T({ k: 'proxyKey', label: 'Key', type: 'password' })}
         <p className="note">Leave empty to use the agent's own sign-in. Codex proxies usually need /v1 at the end.</p>
+        </div></details>
         <button className="go big" onClick={save}>Save</button>
       </div>
     </Dialog>
