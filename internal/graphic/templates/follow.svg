@@ -1,0 +1,7 @@
+<svg viewBox="0 0 {{w}} {{h}}" xmlns="http://www.w3.org/2000/svg">
+<desc>A follow button that gets pressed: changes colour and label</desc>
+<g transform="translate({{w/2}} {{h-220}})"><animate attributeName="opacity" values="1;0" begin="{{end-0.4}}s" dur="0.4s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.7 0 0.84 0"/><g transform="translate(0 260)"><animateTransform attributeName="transform" type="translate" values="0 260;0 0" begin="0s" dur="0.7s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/><g><animateTransform attributeName="transform" type="scale" values="1;0.9;1" begin="{{end/2-0.15}}s" dur="0.3s" fill="freeze" keyTimes="0;0.5;1"/>
+<rect x="{{-max(width(before,52,poppins-bold),width(after,52,poppins-bold))/2-60}}" y="-56" width="{{max(width(before,52,poppins-bold),width(after,52,poppins-bold))+120}}" height="112" rx="56" fill="{{accent|#e5383b}}"><animate attributeName="fill" values="{{accent}};{{done|#3a3a44}}" begin="{{end/2}}s" dur="0.15s" fill="freeze" /></rect>
+<text y="18" text-anchor="middle" font-family="poppins-bold" font-size="52" fill="#ffffff"><animate attributeName="opacity" values="1;0" begin="{{end/2}}s" dur="0.1s" fill="freeze" />{{before|Follow}}</text>
+<text y="18" text-anchor="middle" font-family="poppins-bold" font-size="52" fill="#ffffff" opacity="0"><animate attributeName="opacity" values="0;1" begin="{{end/2+0.05}}s" dur="0.1s" fill="freeze" />{{after|Following}}</text></g></g></g>
+</svg>

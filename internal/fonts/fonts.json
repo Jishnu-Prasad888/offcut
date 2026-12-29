@@ -1,0 +1,110 @@
+[
+ {
+  "id": "sans",
+  "name": "Hanken Grotesk",
+  "regular": [
+   1.0,
+   0.303
+  ],
+  "bold": [
+   1.0,
+   0.303
+  ]
+ },
+ {
+  "id": "poppins",
+  "name": "Poppins",
+  "regular": [
+   1.05,
+   0.35
+  ],
+  "bold": [
+   1.05,
+   0.35
+  ]
+ },
+ {
+  "id": "bricolage",
+  "name": "Bricolage",
+  "regular": [
+   0.93,
+   0.27
+  ],
+  "bold": [
+   0.93,
+   0.27
+  ]
+ },
+ {
+  "id": "anton",
+  "name": "Anton",
+  "regular": [
+   1.1763,
+   0.3291
+  ]
+ },
+ {
+  "id": "bebas",
+  "name": "Bebas Neue",
+  "regular": [
+   0.9,
+   0.3
+  ]
+ },
+ {
+  "id": "archivo",
+  "name": "Archivo Black",
+  "regular": [
+   0.878,
+   0.21
+  ]
+ },
+ {
+  "id": "playfair",
+  "name": "Playfair Display",
+  "regular": [
+   1.082,
+   0.251
+  ],
+  "bold": [
+   1.082,
+   0.251
+  ]
+ },
+ {
+  "id": "caveat",
+  "name": "Caveat",
+  "regular": [
+   0.96,
+   0.3
+  ],
+  "bold": [
+   0.96,
+   0.3
+  ]
+ },
+ {
+  "id": "mukta",
+  "name": "Mukta (Hindi)",
+  "regular": [
+   1.13,
+   0.532
+  ],
+  "bold": [
+   1.13,
+   0.532
+  ]
+ },
+ {
+  "id": "mono",
+  "name": "Space Mono",
+  "regular": [
+   1.12,
+   0.361
+  ],
+  "bold": [
+   1.12,
+   0.361
+  ]
+ }
+]

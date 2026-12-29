@@ -1,0 +1,9 @@
+<svg viewBox="0 0 {{w}} {{h}}" xmlns="http://www.w3.org/2000/svg">
+<desc>Big centred headline; the lines rise from behind an edge, a rule draws under them</desc>
+<defs><clipPath id="a"><rect x="0" y="{{h/2-190}}" width="{{w}}" height="180"/></clipPath><clipPath id="b"><rect x="0" y="{{h/2-6}}" width="{{w}}" height="170"/></clipPath></defs>
+<g text-anchor="middle"><animate attributeName="opacity" values="1;0" begin="{{end-0.4}}s" dur="0.4s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.7 0 0.84 0"/>
+  <g clip-path="url(#a)"><g transform="translate(0 190)"><animateTransform attributeName="transform" type="translate" values="0 190;0 0" begin="0.05s" dur="0.8s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/><text x="{{w/2}}" y="{{h/2-40}}" font-family="anton" font-size="{{min(170, 170*(w-160)/width(line1,170,anton))}}" fill="{{color|#ffffff}}">{{line1|THE LONG WAY}}</text></g></g>
+  <g clip-path="url(#b)"><g transform="translate(0 180)"><animateTransform attributeName="transform" type="translate" values="0 180;0 0" begin="0.2s" dur="0.8s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/><text x="{{w/2}}" y="{{h/2+130}}" font-family="anton" font-size="{{min(140, 140*(w-160)/width(line2,140,anton))}}" fill="{{accent|#ffb84d}}">{{line2|HOME}}</text></g></g>
+  <line x1="{{w/2}}" x2="{{w/2}}" y1="{{h/2+185}}" y2="{{h/2+185}}" stroke="{{color}}" stroke-width="6"><animate attributeName="x1" values="{{w/2}};{{w/2-210}}" begin="0.6s" dur="0.7s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/><animate attributeName="x2" values="{{w/2}};{{w/2+210}}" begin="0.6s" dur="0.7s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></line>
+</g>
+</svg>

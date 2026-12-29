@@ -1,0 +1,9 @@
+<svg viewBox="0 0 {{w}} {{h}}" xmlns="http://www.w3.org/2000/svg">
+<desc>Full-frame chapter card with a large number and two colour panels</desc>
+<g><animate attributeName="opacity" values="1;0" begin="{{end-0.35}}s" dur="0.35s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.7 0 0.84 0"/>
+<rect x="0" y="0" width="{{w}}" height="{{h}}" fill="{{back|#17324d}}"/>
+<rect x="{{-w}}" y="0" width="{{w}}" height="{{h}}" fill="{{accent|#f2c14e}}"><animateTransform attributeName="transform" type="translate" values="0 0;{{w*0.3}} 0" begin="0s" dur="0.9s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="{{w*0.15}}" y="{{h/2+110}}" text-anchor="middle" font-family="archivo" font-size="300" fill="{{back}}" opacity="0"><animate attributeName="opacity" values="0;1" begin="0.35s" dur="0.4s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/><animateTransform attributeName="transform" type="translate" values="0 60;0 0" begin="0.35s" dur="0.7s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/>{{number|1}}</text>
+<text x="{{w*0.36}}" y="{{h/2+30}}" font-family="playfair-bold" font-size="{{min(110, 110*w*0.58/width(title,110,playfair-bold))}}" fill="{{color|#ffffff}}" opacity="0"><animate attributeName="opacity" values="0;1" begin="0.55s" dur="0.5s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/><animateTransform attributeName="transform" type="translate" values="60 0;0 0" begin="0.55s" dur="0.8s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/>{{title|Into the hills}}</text>
+</g>
+</svg>

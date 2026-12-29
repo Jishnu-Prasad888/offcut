@@ -1,0 +1,13 @@
+<svg viewBox="0 0 {{w}} {{h}}" xmlns="http://www.w3.org/2000/svg">
+<desc>Name and role, low on the left, with a bar that wipes in</desc>
+<defs><clipPath id="wipe"><rect x="0" y="0" width="0" height="{{h}}"><animate attributeName="width" values="0;{{w}}" begin="0.15s" dur="0.9s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect></clipPath></defs>
+<g transform="translate(96 {{h-270}})"><animate attributeName="opacity" values="1;0" begin="{{end-0.4}}s" dur="0.4s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.7 0 0.84 0"/>
+  <rect x="0" y="0" width="10" height="150" fill="{{accent|#5b93ff}}"><animate attributeName="height" values="0;150" begin="0s" dur="0.5s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+  <g clip-path="url(#wipe)">
+    <rect x="24" y="0" width="{{width(name,64,bricolage-bold)+64}}" height="88" rx="6" fill="{{box|#17181c}}"/>
+    <text x="54" y="66" font-family="bricolage-bold" font-size="64" fill="{{color|#ffffff}}">{{name|Asha Rao}}</text>
+    <rect x="24" y="96" width="{{width(role,34,sans)+50}}" height="54" rx="6" fill="{{accent}}"/>
+    <text x="50" y="134" font-family="sans" font-size="34" fill="{{box}}">{{role|Wildlife photographer}}</text>
+  </g>
+</g>
+</svg>

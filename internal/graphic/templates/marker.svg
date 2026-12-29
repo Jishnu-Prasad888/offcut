@@ -1,0 +1,6 @@
+<svg viewBox="0 0 {{w}} {{h}}" xmlns="http://www.w3.org/2000/svg">
+<desc>Handwritten note with a marker stroke that draws behind it</desc>
+<g transform="rotate(-3 {{w/2}} {{h/2}})"><animate attributeName="opacity" values="1;0" begin="{{end-0.4}}s" dur="0.4s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.7 0 0.84 0"/>
+<path d="M{{w/2-width(text,150,caveat-bold)/2-40}} {{h/2+6}} C {{w/2-100}} {{h/2-34}} {{w/2+100}} {{h/2+30}} {{w/2+width(text,150,caveat-bold)/2+40}} {{h/2-14}}" fill="none" stroke="{{accent|#ffe14d}}" stroke-width="120" stroke-linecap="butt" stroke-dasharray="{{width(text,150,caveat-bold)+200}}" stroke-dashoffset="{{width(text,150,caveat-bold)+200}}"><animate attributeName="stroke-dashoffset" values="{{width(text,150,caveat-bold)+200}};0" begin="0s" dur="0.7s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></path>
+<text x="{{w/2}}" y="{{h/2+44}}" text-anchor="middle" font-family="caveat-bold" font-size="150" fill="{{color|#17181c}}" opacity="0"><animate attributeName="opacity" values="0;1" begin="0.3s" dur="0.4s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/>{{text|best day ever}}</text></g>
+</svg>

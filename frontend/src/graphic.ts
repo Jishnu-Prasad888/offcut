@@ -1,0 +1,54 @@
+import type { Field } from './types'
+
+// Mirrors internal/graphic/fill.go: fields, sums and text widths.
+const hole = /\{\{([^{}]*)\}\}/g
+const un = (s: string) => s.replace(/&(amp|lt|gt|quot|#34|#39);/g, (_, k) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#34': '"', '#39': "'" })[k as string]!)
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&#34;', "'": '&#39;' })[c]!)
+const isNum = (s: string) => s.trim() !== '' && !isNaN(+s)
+export function fields(svg: string): Field[] {
+  const out: Field[] = []
+  for (const m of svg.matchAll(hole)) {
+    const x = un(m[1]), i = x.indexOf('|')
+    if (i < 0) continue
+    const name = x.slice(0, i).trim(), d = x.slice(i + 1)
+    if (!out.some((f) => f.name === name)) out.push({ name, default: d, kind: /^#[0-9a-f]{6}$/i.test(d) ? 'color' : isNum(d) ? 'number' : 'text' })
+  }
+  return out
+}
+export function textWidth(s: string, font: string, size: number, widths: Record<string, Record<string, number>>) {
+  const t = widths[font.endsWith('-bold') ? (widths[font] ? font : font.slice(0, -5) + '-regular') : font + '-regular'] ?? widths['sans-regular'] ?? {}
+  let n = 0
+  for (const ch of s) { const c = ch.codePointAt(0)!; if ((c >= 0x900 && c <= 0x902) || c === 0x93c || (c >= 0x941 && c <= 0x948) || c === 0x94d) continue; n += t[ch] ?? 600 }
+  return (n * size) / 1000
+}
+export function fill(svg: string, values: Record<string, string>, w: number, h: number, end: number, widths: Record<string, Record<string, number>>) {
+  const vars: Record<string, string> = {}
+  for (const f of fields(svg)) { const v = values[f.name]; vars[f.name] = v === undefined || (f.kind === 'color' && !/^#[0-9a-f]{6}$/i.test(v)) || (f.kind === 'number' && !isNum(v)) ? f.default : v }
+  const nums: Record<string, number> = { w, h, end }
+  return svg.replace(hole, (_, raw: string) => {
+    let x = un(raw)
+    const bar = x.indexOf('|')
+    if (bar >= 0) return esc(vars[x.slice(0, bar).trim()])
+    x = x.trim()
+    if (x in vars) return esc(vars[x])
+    let i = 0
+    const skip = () => { while (x[i] === ' ') i++ }
+    const take = (c: string) => { skip(); if (x[i] === c) { i++; return true } return false }
+    const word = (r: RegExp) => { skip(); const a = i; while (i < x.length && r.test(x[i])) i++; return x.slice(a, i) }
+    const sum = (): number => { let v = prod(); for (;;) { if (take('+')) v += prod(); else if (take('-')) v -= prod(); else return v } }
+    const prod = (): number => { let v = atom(); for (;;) { if (take('*')) v *= atom(); else if (take('/')) v /= atom(); else return v } }
+    const atom = (): number => {
+      if (take('-')) return -atom()
+      if (take('(')) { const v = sum(); take(')'); return v }
+      const n = word(/[0-9.]/)
+      if (n) return +n
+      const k = word(/\w/)
+      if (k === 'width') { take('('); const f = word(/\w/); take(','); const s = sum(); take(','); const font = word(/[\w-]/); take(')'); return textWidth(vars[f] ?? '', font, s, widths) }
+      if (k === 'max' || k === 'min') { take('('); let v = sum(); while (take(',')) v = Math[k](v, sum()); take(')'); return v }
+      if (!k) { i = x.length; return NaN }
+      return k in nums ? nums[k] : +vars[k]
+    }
+    const v = sum()
+    return String(Math.round((isFinite(v) ? v : 0) * 1000) / 1000)
+  }).replace(/font-family\s*(=\s*"|:\s*)([a-z]+)(-bold)?(?=["';,}])/g, (_, a, id, b) => `font-family${a}offcut-${id}-${b && widths[id + '-bold'] ? 'bold' : 'regular'}`)
+}
