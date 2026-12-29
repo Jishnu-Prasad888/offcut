@@ -134,6 +134,39 @@ func Agents() map[string]bool {
 	return map[string]bool{"claude": a == nil, "codex": b == nil}
 }
 
+// SignedIn asks an agent whether it is ready to work: "missing", "in", "out",
+// or "unknown" when it will not say.
+func SignedIn(ctx context.Context, agent string) string {
+	st := LoadSettings()
+	bin, err := agentPath(st, agent)
+	if err != nil {
+		return "missing"
+	}
+	if st.ProxyURL != "" {
+		return "in" // the proxy has its own key
+	}
+	ctx, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	args := []string{"auth", "status"}
+	if agent == "codex" {
+		args = []string{"login", "status"}
+	}
+	out, err := exec.CommandContext(ctx, bin, args...).Output()
+	var r struct{ LoggedIn *bool }
+	switch {
+	case json.Unmarshal(out, &r) == nil && r.LoggedIn != nil:
+		if *r.LoggedIn {
+			return "in"
+		}
+		return "out"
+	case agent == "codex" && err == nil:
+		return "in"
+	case agent == "codex" && ctx.Err() == nil:
+		return "out"
+	}
+	return "unknown"
+}
+
 // Ask starts a task, or continues one when parent is set.
 func (s *Session) Ask(agent, prompt string, scope Scope, parent string) (Task, error) {
 	prompt = strings.TrimSpace(prompt)
@@ -347,12 +380,12 @@ func (s *Session) run(ctx context.Context, cancel context.CancelFunc, t *Task, s
 	if err == nil {
 		err = cmd.Start()
 	}
-	failure := ""
+	failure, broken := "", false
 	if err == nil {
 		sc := bufio.NewScanner(pipe)
 		sc.Buffer(make([]byte, 1<<20), 64<<20) // image results come back on one line
 		for sc.Scan() {
-			for _, e := range parse(t.Agent, sc.Bytes()) {
+			for _, e := range safeParse(t.Agent, sc.Bytes()) {
 				push(func() {
 					switch e.kind {
 					case "session":
@@ -369,13 +402,17 @@ func (s *Session) run(ctx context.Context, cancel context.CancelFunc, t *Task, s
 				})
 			}
 		}
+		if e := sc.Err(); e != nil && ctx.Err() == nil { // stop reading and the agent would wait forever
+			broken, failure = true, "could not read the agent's reply: "+e.Error()
+			cancel()
+		}
 		err = cmd.Wait()
 	}
 	push(func() {
 		delete(s.running, t.ID)
 		t.Now = ""
 		switch {
-		case ctx.Err() != nil:
+		case ctx.Err() != nil && !broken: // stopped by the person
 			t.Status = "stopped"
 		case err != nil || failure != "":
 			t.Status = "failed"
@@ -395,6 +432,18 @@ func (s *Session) run(ctx context.Context, cancel context.CancelFunc, t *Task, s
 }
 
 type agentEvent struct{ kind, text string }
+
+// safeParse skips a line it cannot make sense of, so that a new agent version
+// with a surprising reply cannot take the editor down.
+func safeParse(agent string, line []byte) (out []agentEvent) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "offcut: unreadable reply from %s: %v\n", agent, r)
+			out = nil
+		}
+	}()
+	return parse(agent, line)
+}
 
 // parse reads one line of `claude -p --output-format stream-json` or `codex exec --json`.
 func parse(agent string, line []byte) []agentEvent {

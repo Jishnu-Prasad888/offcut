@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -25,11 +26,17 @@ import (
 
 	"offcut/internal/fonts"
 	"offcut/internal/project"
+	"offcut/internal/tools"
 )
 
 func Tool(name string) string {
 	if v := os.Getenv("OFFCUT_" + strings.ToUpper(name)); v != "" {
 		return v
+	}
+	if _, err := exec.LookPath(name); err != nil {
+		if p := tools.Find("ffmpeg", name); p != "" {
+			return p
+		}
 	}
 	return name
 }
@@ -507,16 +514,39 @@ type Word struct {
 	Text string  `json:"text"`
 }
 
-// Transcribe runs a locally installed Whisper and caches the result. Both the
-// openai-whisper and whisper.cpp command lines are understood.
+// ErrNoWhisper means captions have not been set up on this computer.
+var ErrNoWhisper = errors.New("captions need a one-time download. Choose Set up captions in the app, or run `offcut setup captions`")
+
+// Transcribe turns speech into timed lines, on this computer, and caches the
+// result. It uses the Whisper that Offcut downloads, or one already installed:
+// both the openai-whisper and whisper.cpp command lines are understood.
 func Transcribe(ctx context.Context, m *project.Media, model, lang string) ([]Word, error) {
 	if !m.HasAudio {
 		return nil, fmt.Errorf("%s has no sound", m.Name)
 	}
+	cpp, weights := tools.Find("captions", "whisper-cli"), tools.Find("captions", "model.bin")
+	if cpp == "" || weights == "" || model != "" { // a model was asked for by name: use the person's own Whisper
+		cpp, weights = "", os.Getenv("OFFCUT_WHISPER_MODEL")
+		if exists(model) {
+			weights = model
+		}
+		if p, err := exec.LookPath("whisper-cli"); err == nil {
+			cpp = p
+		}
+	}
+	py, _ := exec.LookPath("whisper")
+	if exists(weights) && cpp != "" {
+		py = ""
+	} else if py == "" {
+		if cpp != "" {
+			return nil, errors.New("whisper-cli needs a model file: set OFFCUT_WHISPER_MODEL to a ggml .bin file")
+		}
+		return nil, ErrNoWhisper
+	}
 	if model == "" {
 		model = "base"
 	}
-	cache := File(m, "transcript-"+regexp.MustCompile(`[^\w.-]`).ReplaceAllString(filepath.Base(model)+lang, "_")+".json")
+	cache := File(m, "transcript2-"+regexp.MustCompile(`[^\w.-]`).ReplaceAllString(filepath.Base(model)+lang, "_")+".json")
 	if b, err := os.ReadFile(cache); err == nil {
 		var w []Word
 		if json.Unmarshal(b, &w) == nil {
@@ -533,12 +563,12 @@ func Transcribe(ctx context.Context, m *project.Media, model, lang string) ([]Wo
 		return nil, err
 	}
 	var words []Word
-	if bin, err := exec.LookPath("whisper"); err == nil {
+	if py != "" {
 		a := []string{wav, "--model", model, "--output_format", "json", "--output_dir", tmp, "--verbose", "False"}
 		if lang != "" {
 			a = append(a, "--language", lang)
 		}
-		if _, err := Run(ctx, bin, a...); err != nil {
+		if _, err := Run(ctx, py, a...); err != nil {
 			return nil, err
 		}
 		var r struct {
@@ -557,18 +587,11 @@ func Transcribe(ctx context.Context, m *project.Media, model, lang string) ([]Wo
 		for _, s := range r.Segments {
 			words = append(words, Word{s.Start, s.End, strings.TrimSpace(s.Text)})
 		}
-	} else if bin, err := exec.LookPath("whisper-cli"); err == nil {
-		mp := model
-		if !exists(mp) {
-			mp = os.Getenv("OFFCUT_WHISPER_MODEL")
-		}
-		if !exists(mp) {
-			return nil, errors.New("whisper-cli needs a model file: set OFFCUT_WHISPER_MODEL to a ggml .bin file")
-		}
+	} else {
 		if lang == "" {
 			lang = "auto"
 		}
-		if _, err := Run(ctx, bin, "-m", mp, "-f", wav, "-l", lang, "-oj", "-of", filepath.Join(tmp, "audio")); err != nil {
+		if _, err := Run(ctx, cpp, "-m", weights, "-f", wav, "-l", lang, "-t", strconv.Itoa(max(1, min(8, runtime.NumCPU()-1))), "-ml", "42", "-sow", "-oj", "-of", filepath.Join(tmp, "audio")); err != nil {
 			return nil, err
 		}
 		var r struct {
@@ -587,8 +610,6 @@ func Transcribe(ctx context.Context, m *project.Media, model, lang string) ([]Wo
 		for _, s := range r.Transcription {
 			words = append(words, Word{s.Offsets.From / 1000, s.Offsets.To / 1000, strings.TrimSpace(s.Text)})
 		}
-	} else {
-		return nil, errors.New("transcription needs Whisper. Install it with `pip install openai-whisper`, or install whisper.cpp")
 	}
 	_ = os.MkdirAll(filepath.Dir(cache), 0o755)
 	b, _ := json.Marshal(words)

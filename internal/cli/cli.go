@@ -54,6 +54,8 @@ const Usage = `offcut: edit video from the command line, alone or alongside the 
   offcut new <folder> [--size 1920x1080] [--fps 30] [--name "..."]
   offcut serve [folder]       no window; prints a browser address
   offcut ask "make it snappier" [--agent claude|codex] [--clips c1,c2]
+  offcut sample [folder]      make a small project to play with
+  offcut setup                what is installed; add ffmpeg or captions to download it
   offcut guide                every editing command, written for agents and people
 
 Editing commands work on the project open in the app, or on the project in the
@@ -449,7 +451,7 @@ func (r *run) do(cmd string) error {
 		"silences": {"db", "min"}, "scenes": {"threshold"}, "transcribe": {"lang", "model"}, "remove-silence": {"db", "min", "pad"},
 		"add": {"in", "out", "at", "track", "duration", "for", "insert", "overwrite", "free"}, "text": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "color": {"at", "for", "duration", "track", "insert", "overwrite", "free"},
 		"move": {"to", "by", "track", "ripple", "insert", "overwrite", "free"}, "trim": {"start", "end", "in", "out", "duration", "ripple", "overwrite"},
-		"split": {"at", "all"}, "delete": {"ripple"}, "cut": {"tracks", "leave-gap"}, "speed": {"ripple"}, "transition": {}, "gaps": {"track"}, "captions": {"at"},
+		"split": {"at", "all"}, "delete": {"ripple"}, "cut": {"tracks", "leave-gap"}, "speed": {"ripple"}, "transition": {}, "gaps": {"track"}, "captions": {"at", "lang"},
 		"graphic": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "graphics": {}, "adjust": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "effect": {}, "effects": {}, "key": {"clear"},
 		"greenscreen": {}, "freeze": {"at", "for"}, "beats": {"markers"}, "duck": {"to"}, "match": {}, "process": {},
 		"undo": {"task"}, "redo": {}, "export": {"out-file", "preset", "from", "to", "encoder", "overwrite"}, "ask": {"agent", "clips", "from", "to", "at", "reply", "no-wait"},
@@ -1100,8 +1102,16 @@ func (r *run) removeSilence() error {
 var srtTime = regexp.MustCompile(`(\d+):(\d\d):(\d\d)[,.](\d{1,3})\s*-->\s*(\d+):(\d\d):(\d\d)[,.](\d{1,3})`)
 
 func (r *run) captions() error {
-	if err := r.need(1, "captions <file.srt> | captions export <file.srt>"); err != nil {
+	if err := r.need(1, "captions auto [--lang en] | captions <file.srt> | captions export <file.srt>"); err != nil {
 		return err
+	}
+	if r.pos[0] == "auto" {
+		n, err := r.s.Caption(r.ctx, r.who, r.flag["lang"], nil)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(r.out, "Added %d captions from what is said\n", n)
+		return nil
 	}
 	if r.pos[0] == "export" {
 		if err := r.need(2, "captions export <file.srt>"); err != nil {
@@ -1139,28 +1149,7 @@ func (r *run) captions() error {
 	} else if t != nil {
 		shift = *t
 	}
-	wide := 42
-	if r.p.Width < r.p.Height {
-		wide = 24
-	}
-	var ops []project.Op
-	id := ""
-	for _, t := range r.p.Tracks {
-		if t.Name == "Captions" {
-			id = t.ID
-		}
-	}
-	if id == "" {
-		q := r.p.Clone()
-		n := 1
-		for q.FindTrack(fmt.Sprintf("V%d", n)) != nil {
-			n++
-		}
-		id = fmt.Sprintf("V%d", n)
-		ops = append(ops, project.Op{Op: "track.add", Kind: "video"}, project.Op{Op: "track.set", ID: id, Set: map[string]any{"name": "Captions"}})
-	}
-	prevEnd := 0.0
-	n := 0
+	var lines []media.Word
 	for _, blk := range regexp.MustCompile(`\n\s*\n`).Split(strings.ReplaceAll(string(b), "\r", ""), -1) {
 		loc := srtTime.FindStringSubmatchIndex(blk)
 		if loc == nil {
@@ -1175,38 +1164,15 @@ func (r *run) captions() error {
 			return float64(h*3600+m*60+s) + float64(ms)/1000
 		}
 		_, rest, _ := strings.Cut(blk[loc[1]:], "\n")
-		txt := wrap(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(rest, ""), wide)
-		a, e := math.Max(r.p.Snap(at(1)+shift), prevEnd), r.p.Snap(at(5)+shift)
-		if txt == "" || e-a < r.p.Frame() {
-			continue
-		}
-		prevEnd = e
-		n++
-		ops = append(ops, project.Op{Op: "text.add", Text: txt, Track: id, At: project.F(a), Duration: project.F(e - a), Mode: "overwrite",
-			Set: map[string]any{"y": 0.38, "text.size": 52.0, "text.box": true, "text.shadow": false}})
+		lines = append(lines, media.Word{From: at(1) + shift, To: at(5) + shift, Text: regexp.MustCompile(`<[^>]+>`).ReplaceAllString(rest, "")})
 	}
-	if n == 0 {
+	if len(lines) == 0 {
 		return errors.New("no captions found in that file")
 	}
-	if _, err := r.s.Store.Apply(r.who, fmt.Sprintf("Add %d captions", n), ops); err != nil {
+	n, id, err := r.s.AddCaptions(r.who, lines, false)
+	if err != nil {
 		return err
 	}
 	fmt.Fprintf(r.out, "Added %d captions on %s\n", n, id)
 	return nil
-}
-
-func wrap(s string, wide int) string {
-	var lines []string
-	cur := ""
-	for _, w := range strings.Fields(s) {
-		if cur != "" && len([]rune(cur))+1+len([]rune(w)) > wide {
-			lines = append(lines, cur)
-			cur = ""
-		}
-		cur = strings.TrimSpace(cur + " " + w)
-	}
-	if cur != "" {
-		lines = append(lines, cur)
-	}
-	return strings.Join(lines, "\n")
 }

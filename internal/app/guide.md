@@ -31,8 +31,10 @@ Seconds (`12.5`), `m:ss.s` (`1:02.5`), frames (`90f`) or `end`.
     offcut look <media> [--from t --to t] [--count 9]
     offcut silences <media> [--db -35] [--min 0.5]     source times
     offcut scenes <media> [--threshold 0.3]            source times of hard cuts
-    offcut transcribe <media> [--lang en]              needs Whisper
+    offcut transcribe <media> [--lang en]              timed lines of speech
     offcut history
+
+If captions or `transcribe` say they need a download, tell the user to press "Set up captions" on the AI tab. Do not install anything yourself.
 
 ## Editing
     offcut import <files or folders...>
@@ -50,6 +52,7 @@ Seconds (`12.5`), `m:ss.s` (`1:02.5`), frames (`90f`) or `end`.
     offcut duplicate <ids...> | detach <ids...> | gaps
     offcut freeze <id> --at t [--for 2]                       hold a frame, pushing the rest along
     offcut remove-silence <clip> [--db -35] [--min 0.5] [--pad 0.1]
+    offcut captions auto [--lang en]                         writes what is said, replacing old captions
     offcut captions <file.srt> | captions export <file.srt>
     offcut track add video|audio | track set V1 muted=true | track remove V3
     offcut marker <t> "Label"

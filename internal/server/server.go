@@ -29,6 +29,7 @@ import (
 	"offcut/internal/media"
 	"offcut/internal/project"
 	"offcut/internal/render"
+	"offcut/internal/tools"
 )
 
 // Native is what only a real window can do. Nil in the browser.
@@ -48,6 +49,8 @@ type Server struct {
 	s    *app.Session
 	subs map[chan []byte]bool
 	http *http.Server
+	ctx  context.Context
+	stop context.CancelFunc
 	inst string
 }
 
@@ -65,6 +68,7 @@ func New(ui fs.FS) (*Server, error) {
 		return nil, err
 	}
 	v := &Server{URL: "http://" + l.Addr().String(), Token: hex.EncodeToString(b), UI: ui, subs: map[chan []byte]bool{}}
+	v.ctx, v.stop = context.WithCancel(context.Background())
 	v.http = &http.Server{Handler: v.guard(v.routes()), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = v.http.Serve(l) }()
 	return v, nil
@@ -159,6 +163,7 @@ func (v *Server) Leave() {
 }
 
 func (v *Server) Close() {
+	v.stop()
 	v.Leave()
 	_ = v.http.Close()
 }
@@ -287,7 +292,7 @@ func (v *Server) with(f func(s *app.Session) (any, error)) (any, error) {
 func (v *Server) state() map[string]any {
 	set := app.LoadSettings()
 	home, _ := os.UserHomeDir()
-	st := map[string]any{"open": false, "settings": set, "agents": app.Agents(), "fonts": fonts.All(), "presets": render.Presets, "graphics": graphic.Templates(), "widths": fonts.Widths(), "ffmpeg": render.HasFFmpeg(), "home": filepath.Join(home, "Videos")}
+	st := map[string]any{"open": false, "settings": set, "agents": app.Agents(), "fonts": fonts.All(), "presets": render.Presets, "graphics": graphic.Templates(), "widths": fonts.Widths(), "ffmpeg": render.HasFFmpeg(), "tools": tools.All(), "home": filepath.Join(home, "Videos")}
 	var rec []map[string]any
 	for _, d := range set.Recents {
 		if i, err := os.Stat(filepath.Join(d, project.FileName)); err == nil {
@@ -361,8 +366,8 @@ func (v *Server) routes() http.Handler {
 		})
 	})
 	post(mux, "/api/smart", func(ctx context.Context, in struct {
-		What, ID, Ref, Kind string
-		At                  float64
+		What, ID, Ref, Kind, Lang string
+		At                        float64
 	}) (any, error) {
 		return v.with(func(s *app.Session) (any, error) {
 			switch in.What {
@@ -392,6 +397,13 @@ func (v *Server) routes() http.Handler {
 				})
 				say(1, true)
 				return nil, err
+			case "captions":
+				say := func(f float64, done bool) {
+					v.Emit("process", map[string]any{"id": "", "kind": "captions", "progress": f, "done": done})
+				}
+				n, err := s.Caption(ctx, you, in.Lang, func(f float64) { say(f, false) })
+				say(1, true)
+				return map[string]int{"count": n}, err
 			case "beats":
 				var b strings.Builder
 				err := cli.Run(ctx, s, cli.Call{Args: []string{"beats", in.ID, "--markers", "4"}, Cwd: s.Dir}, &b)
@@ -426,6 +438,26 @@ func (v *Server) routes() http.Handler {
 		v.Use(st)
 		return nil, nil
 	})
+	post(mux, "/api/project/sample", func(ctx context.Context, in struct{ Root string }) (any, error) {
+		if in.Root == "" || !filepath.IsAbs(in.Root) {
+			return nil, errors.New("choose a folder for the project")
+		}
+		st, err := app.Sample(ctx, in.Root)
+		if err != nil {
+			return nil, err
+		}
+		v.Use(st)
+		return nil, nil
+	})
+	post(mux, "/api/tools/install", func(_ context.Context, in struct{ ID string }) (any, error) {
+		// not tied to the request, so reloading the page does not cancel it
+		err := tools.Install(v.ctx, in.ID, func(s tools.Status) { v.Emit("tool", s) })
+		return map[string]any{"tools": tools.All(), "ffmpeg": render.HasFFmpeg()}, err
+	})
+	post(mux, "/api/agent/check", func(ctx context.Context, in struct{ Agent string }) (any, error) {
+		return map[string]string{"state": app.SignedIn(ctx, in.Agent)}, nil
+	})
+	post(mux, "/api/browse", func(ctx context.Context, in struct{ Dir string }) (any, error) { return browse(in.Dir) })
 	post(mux, "/api/project/open", func(ctx context.Context, in struct{ Dir string }) (any, error) { return nil, v.Open(in.Dir) })
 	post(mux, "/api/project/close", func(ctx context.Context, in struct{}) (any, error) { v.Leave(); return nil, nil })
 	post(mux, "/api/ask", func(ctx context.Context, in struct {

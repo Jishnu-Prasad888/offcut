@@ -1,3 +1,4 @@
 node_modules/
 /offcut
+/build/
 /frontend/dist/

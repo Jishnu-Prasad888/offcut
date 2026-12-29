@@ -50,6 +50,10 @@ func dispatch(ctx context.Context, args []string) error {
 		return nil
 	case "new":
 		return newProject(args[1:])
+	case "setup":
+		return setup(ctx, args[1:])
+	case "sample":
+		return sampleProject(ctx, args[1:])
 	case "serve":
 		return serve(ctx, args[1:])
 	}

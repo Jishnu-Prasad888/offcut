@@ -17,7 +17,9 @@ type Settings struct {
 	AllowShell  bool     `json:"allowShell"` // let agents run commands other than offcut
 	ProxyURL    string   `json:"proxyUrl"`   // API proxy the agents talk to, instead of their own login
 	ProxyKey    string   `json:"proxyKey"`
-	Theme       string   `json:"theme"` // light, dark, or empty to follow the desktop
+	Theme       string   `json:"theme"`    // light, dark, or empty to follow the desktop
+	Advanced    bool     `json:"advanced"` // show every control, not only the everyday ones
+	Started     bool     `json:"started"`  // the getting started list was finished or closed
 	Recents     []string `json:"recents"`
 }
 
