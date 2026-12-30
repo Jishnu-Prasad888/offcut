@@ -410,6 +410,37 @@ func proxy(ctx context.Context, m *project.Media, dir string, on func(float64)) 
 	return os.Rename(tmp, out)
 }
 
+// Still returns the frame that is on screen at t seconds into a video, as a
+// JPEG the size of the preview copy. It is quick enough to follow a drag.
+func Still(ctx context.Context, m *project.Media, t float64) ([]byte, error) {
+	in, from := File(m, "proxy.mp4"), "in_color_matrix=bt709:in_range=tv"
+	if !exists(in) {
+		in, from = m.Path, InMatrix(m)
+	}
+	size := "scale=w='min(960,iw)':h='min(960,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:" + from + ":out_color_matrix=bt601:out_range=pc,format=yuvj420p"
+	grab := func(vf string, seek ...string) ([]byte, error) {
+		a := append([]string{"-v", "error", "-threads", "1"}, seek...)
+		return Run(ctx, "ffmpeg", append(a, "-i", "file:"+in, "-an", "-sn", "-frames:v", "1", "-vf", vf, "-q:v", "2", "-c:v", "mjpeg", "-f", "image2pipe", "-")...)
+	}
+	fps := 30.0
+	if m.FPS > 0 {
+		fps = math.Min(60, m.FPS)
+	}
+	// ffmpeg gives the first frame that starts at or after the time asked for
+	at := (math.Floor(t*fps+0.01) - 0.5) / fps
+	b, err := grab(size, "-ss", fmt.Sprintf("%.5f", math.Max(0, at)))
+	for _, back := range []float64{1, 5, 30} { // past the last picture: sound can go on for longer
+		if err != nil || len(b) > 0 {
+			break
+		}
+		b, err = grab(size+",reverse", "-ss", fmt.Sprintf("%.5f", math.Max(0, at-back)))
+	}
+	if err == nil && len(b) == 0 {
+		err = errors.New("there is no picture at that time")
+	}
+	return b, err
+}
+
 // InMatrix tells swscale how to read the source when the file does not say.
 func InMatrix(m *project.Media) string {
 	switch {

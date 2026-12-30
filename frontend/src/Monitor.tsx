@@ -70,16 +70,26 @@ function maskStyle(c: Clip, w: number, h: number): React.CSSProperties {
   return st
 }
 
+/** Clips whose own video cannot show a paused frame yet. The exporter's frame stands in for them. */
+const unseen = new Set<string>()
+
 const LayerView = ({ l, W, H, media, fonts, fps, end }: { l: Layer; end: number; W: number; H: number; media?: Media; fonts: Font[]; fps: number }) => {
   const wrap = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null), flash = useRef<HTMLDivElement>(null)
-  const av = useRef<HTMLVideoElement | HTMLAudioElement>(null), still = useRef<HTMLImageElement>(null), cv = useRef<HTMLCanvasElement>(null), art = useRef<{ time: (t: number) => void }>(null)
+  const av = useRef<HTMLVideoElement | HTMLAudioElement>(null), still = useRef<HTMLImageElement>(null), cv = useRef<HTMLCanvasElement>(null), flat = useRef<HTMLCanvasElement>(null), art = useRef<{ time: (t: number) => void }>(null)
   const paint = useRef<Painter | null>(null)
   const drawn = useRef<{ sig: string; c: Clip | null; pt: Painter | null; left: number }>({ sig: '', c: null, pt: null, left: 0 })
   const live = useS((s) => s.live[l.c.id])
   const asset = useS((s) => (l.c.mediaId ? s.assets[l.c.mediaId] : undefined))
   const c = eff(l.c, live)
   const u = Math.min(W, H) / 1080
-  const asked = useRef<[unknown, number]>([null, -1]) // the last seek, so an inexact landing is not retried forever
+  const direct = media && /^(h264|vp8|vp9|av1)$/.test(media.codec ?? '')
+  const src = media ? (asset?.proxy ? mediaUrl(media.id, 'proxy') : media.kind === 'image' || direct ? mediaUrl(media.id, 'source') : '') : ''
+  const asked = useRef<[unknown, number, number]>([null, -1, 0]) // the last seek and its tries, so an inexact landing is not retried forever
+  const ran = useRef(0) // when it was last playing
+  // WebKit says a seek is done before the picture has changed, and a paused video can stay a step behind.
+  // So while paused, the exact frame comes from the server and is drawn in the video's place.
+  const exact = useRef<{ img: HTMLImageElement | null; key: string; want: string; busy: boolean; bad: string }>({ img: null, key: '', want: '', busy: false, bad: '' })
+  useEffect(() => () => { unseen.delete(l.c.id) }, [l.c.id])
   const state = useRef({ c, l, W, H, u }); state.current = { c, l, W, H, u }
   const timed = media && media.kind !== 'image'
   // WebKit sometimes leaves a video black after it was loaded out of sight, so there every video is drawn by hand
@@ -95,8 +105,25 @@ const LayerView = ({ l, W, H, media, fonts, fps, end }: { l: Layer; end: number;
     return () => { paint.current = null; p.free() }
   }, [gl])
 
+  const load = (key: string) => {
+    const x = exact.current
+    x.want = key
+    if (x.busy || x.key === key || x.bad === key) return
+    x.busy = true
+    const img = new Image()
+    const done = (ok: boolean) => {
+      x.busy = false
+      if (ok && x.want) { x.img = img; x.key = key; drawn.current.left = 1; poke(3) } else if (!ok) x.bad = key
+      if (x.want && x.want !== key) load(x.want) // the playhead moved on meanwhile: skip straight to where it is
+    }
+    img.crossOrigin = 'anonymous'
+    img.onload = () => done(true); img.onerror = () => done(false)
+    img.src = `${mediaUrl(l.c.mediaId!, 'still')}&t=${key}`
+  }
+
   useEffect(() => onTick((t, playing) => {
     const { c, l, W, H, u } = state.current
+    if (playing || !(WEBKIT && media?.kind === 'video')) { exact.current.img = null; exact.current.key = exact.current.want = exact.current.bad = '' }
     if (!playing && end > 0 && t >= end - 1e-3) t = end - 1 / fps // show the last frame, not black
     const lt = t - c.start
     const on = t >= c.start - 1e-4 && t < l.to - 1e-4
@@ -145,7 +172,7 @@ const LayerView = ({ l, W, H, media, fonts, fps, end }: { l: Layer; end: number;
       const want = clamp(src, 0, Math.max(0, media!.duration - 0.04))
       const inside = on && src < media!.duration
       if (playing && inside && !c.freeze && !c.reverse) {
-        asked.current = [null, -1]
+        asked.current = [null, -1, 0]; ran.current = performance.now()
         el.playbackRate = c.speed
         if (el.paused && el.readyState >= 2) { el.currentTime = want; el.play().catch(() => {}) }
         else if (!el.seeking && Math.abs(el.currentTime - want) > 0.18) el.currentTime = want
@@ -158,29 +185,48 @@ const LayerView = ({ l, W, H, media, fonts, fps, end }: { l: Layer; end: number;
       } else {
         if (!el.paused) el.pause()
         const first = c.reverse && !c.freeze ? clamp(end - c.speed / fps, 0, media!.duration - 0.04) : c.in
-        const target = lt < 0 ? first : want // wait at the first frame, ready to go
-        if (!el.seeking && el.readyState >= 1 && (on || lt < 0) && (asked.current[0] !== el || Math.abs(asked.current[1] - target) > 0.001)) {
-          asked.current = [el, target]
-          if (Math.abs(el.currentTime - target) > 0.012) { el.currentTime = target; poke(20) }
+        // Aim for the middle of a frame: on its edge, rounding can show the one before
+        const fd = media!.kind === 'video' ? 1 / Math.min(60, media!.fps || fps) : 0
+        const aim = (s: number) => (fd ? clamp((Math.floor(s / fd + 0.01) + 0.5) * fd, 0, Math.max(0, media!.duration - fd / 2)) : s)
+        const target = lt < 0 ? aim(first) : aim(fd ? src : want) // before its turn, wait at the first frame
+        if (WEBKIT && fd && on) load(target.toFixed(4))
+        const [who, to, tries] = asked.current
+        const fresh = who !== el || Math.abs(to - target) > 0.001
+        const missed = !fresh && tries < 4 && Math.abs(el.currentTime - target) > (fd || 0.05) * 0.4
+        if (!el.seeking && el.readyState >= 1 && (on || lt < 0) && (fresh || missed)) {
+          if (performance.now() - ran.current < 80) poke(8) // a seek right after pausing can be lost while frames are still arriving
+          else {
+            asked.current = [el, target, fresh ? 0 : tries + 1]
+            if (missed || Math.abs(el.currentTime - target) > 0.002) { el.currentTime = target; poke(20) }
+          }
         }
       }
     }
     const pt = paint.current
-    if (spare && cv.current && el) { cv.current.style.visibility = playing ? 'hidden' : 'inherit'; el.style.opacity = playing ? '1' : '0' }
+    if (flat.current) { flat.current.style.visibility = playing ? 'hidden' : 'inherit'; if (cv.current && !spare) cv.current.style.opacity = playing ? '1' : '0' }
+    if (spare && cv.current && el) { cv.current.style.visibility = 'hidden'; el.style.opacity = playing ? '1' : '0' }
     if (pt && on && box.current && !(spare && playing)) {
-      const from = c.kind === 'color' ? c.fill! : media?.kind === 'image' ? still.current : (el as HTMLVideoElement | null)
+      const from = c.kind === 'color' ? c.fill! : media?.kind === 'image' ? still.current : exact.current.img ?? (el as HTMLVideoElement | null)
       const ok = typeof from === 'string' || (from instanceof HTMLVideoElement ? from.readyState >= 2 : from?.complete && from.naturalWidth)
       if (from && ok) {
         const bw = box.current.offsetWidth, k = Math.min(window.devicePixelRatio || 1, 1.5, 1280 / Math.max(bw, 1))
         const v = from instanceof HTMLVideoElement ? from : null
-        const sig = [v ? v.currentTime : 0, lt, bw, u, k].join()
+        const sig = [v ? v.currentTime : exact.current.key, lt, bw, u, k].join()
         const d = drawn.current
         if (playing || d.sig !== sig || d.c !== c || d.pt !== pt || d.left > 0) {
           drawn.current = { sig, c, pt, left: d.sig !== sig || d.c !== c || d.pt !== pt ? 2 : d.left - 1 } // a new frame can arrive a moment after the seek
           pt.draw(from, c, bw * k, box.current.offsetHeight * k, media?.width ?? 1, media?.height ?? 1, u * k, lt, fps)
+          if (flat.current && !playing) { // WebKit puts a WebGL canvas on screen one drawing late. A plain one is on time
+            const f = flat.current, g = cv.current!
+            if (f.width !== g.width || f.height !== g.height) { f.width = g.width; f.height = g.height }
+            const x = f.getContext('2d', { willReadFrequently: true })!
+            x.clearRect(0, 0, f.width, f.height); x.drawImage(g, 0, 0)
+          }
+          if (media?.kind === 'video' && !playing && drawn.current.left === 0) { if (pt.blank()) unseen.add(c.id); else unseen.delete(c.id) }
         }
       }
     }
+    if (media?.kind === 'video' && !playing) { if (!exact.current.img && (!el || (el as HTMLVideoElement).readyState < 2)) unseen.add(c.id); else if (!spare) unseen.delete(c.id) }
   }), [timed, media, fps, end, spare])
   useEffect(() => poke(8), [c, W, H, l.to])
 
@@ -193,8 +239,6 @@ const LayerView = ({ l, W, H, media, fonts, fps, end }: { l: Layer; end: number;
 
   const [bw, bh] = contentSize(c, media, W, H)
   const w = bw * c.scale, h = bh * c.scale
-  const direct = media && /^(h264|vp8|vp9|av1)$/.test(media.codec ?? '')
-  const src = media ? (asset?.proxy ? mediaUrl(media.id, 'proxy') : media.kind === 'image' || direct ? mediaUrl(media.id, 'source') : '') : ''
   const fill = { width: '100%', height: '100%', objectFit: c.fit === 'cover' ? 'cover' : 'fill', transform: c.flipH && (!gl || spare) ? 'scaleX(-1)' : undefined, ...(gl ? { position: 'absolute', opacity: 0, pointerEvents: 'none' } : {}) } as React.CSSProperties
   const sh = c.effects.filter((e) => e.type === 'shadow' && !e.off).map((e) => `drop-shadow(${12 * u}px ${12 * u}px ${16 * u}px ${(e.color || '#000000') + Math.round(e.amount * 255).toString(16).padStart(2, '0')})`).join(' ')
   return (
@@ -208,6 +252,7 @@ const LayerView = ({ l, W, H, media, fonts, fps, end }: { l: Layer; end: number;
             {asset?.missing && <div className="preparing">{media?.name} is missing</div>}
             {c.kind === 'color' && !gl && <div style={{ ...fill, background: c.fill }} />}
             {gl && <canvas ref={cv} style={{ width: '100%', height: '100%', display: 'block' }} />}
+            {gl && WEBKIT && <canvas ref={flat} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />}
             {c.text && <TitleView c={c} w={w} u={u * c.scale} font={fonts.find((f) => f.id === c.text!.font) ?? fonts[0]} />}
             {c.graphic && <GraphicView ref={art} c={c} W={W / u} H={H / u} />}
           </div>
@@ -320,13 +365,14 @@ function Handles({ W, H }: { W: number; H: number }) {
 }
 
 const WEBKIT = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium/.test(navigator.userAgent)
-/** WebKit cannot blend or filter what is under a layer when that is video, so a paused blend or adjustment shows the exporter's own frame. */
+/** A paused frame from the exporter, for what the preview cannot show itself: a video that is not ready or drew nothing, and in WebKit
+ *  blending or filtering over video. */
 function ExactFrame({ p, layers }: { p: Project; layers: Layer[] }) {
   const [img, setImg] = useState<{ url: string; key: string } | null>(null)
   const [key, setKey] = useState('')
   const rev = useS((s) => s.rev), busy = useS((s) => Object.keys(s.live).length > 0)
   useEffect(() => onTick((t, playing) => {
-    const need = !playing && layers.some((l) => (l.c.blend !== 'normal' || l.c.kind === 'adjust') && l.t.kind === 'video' && !l.t.hidden && t >= l.c.start - 1e-4 && t < l.to - 1e-4)
+    const need = !playing && layers.some((l) => (unseen.has(l.c.id) || (WEBKIT && (l.c.blend !== 'normal' || l.c.kind === 'adjust'))) && l.t.kind === 'video' && !l.t.hidden && t >= l.c.start - 1e-4 && t < l.to - 1e-4)
     setKey(need ? `${rev}@${t.toFixed(4)}` : '')
   }), [layers, rev])
   useEffect(() => {
@@ -361,6 +407,33 @@ function Record() {
   return <button className={on ? 'rec' : ''} aria-pressed={on} title={on ? 'Stop recording' : 'Record your voice from the playhead'} aria-label={on ? 'Stop recording' : 'Record voice'} onClick={go}><Mic /></button>
 }
 
+/** The whole video as one bar. Drag it and the picture follows. */
+function Scrub({ p, len }: { p: Project; len: number }) {
+  const bar = useRef<HTMLDivElement>(null), fill = useRef<HTMLDivElement>(null), knob = useRef<HTMLElement>(null), tip = useRef<HTMLSpanElement>(null)
+  useEffect(() => onTick((t) => {
+    const k = clamp(t / len)
+    if (fill.current) fill.current.style.transform = `scaleX(${k})`
+    if (knob.current) knob.current.style.left = `${k * 100}%`
+    bar.current?.setAttribute('aria-valuenow', t.toFixed(2)); bar.current?.setAttribute('aria-valuetext', fmt(t, p.fps))
+  }), [len, p.fps])
+  const cuts = useMemo(() => [...new Set(p.tracks.filter((t) => t.kind === 'video' && !t.hidden).flatMap((t) => t.clips.filter((c) => c.kind === 'media').map((c) => c.start)))].filter((t) => t > 0 && t < len), [p, len])
+  const when = (x: number) => { const r = bar.current!.getBoundingClientRect(); return clamp((x - r.left) / r.width) * len }
+  const down = (e: React.PointerEvent) => {
+    if (e.button) return
+    const el = bar.current!
+    el.setPointerCapture(e.pointerId)
+    toggle(false); seek(when(e.clientX))
+    const mv = (ev: PointerEvent) => seek(when(ev.clientX))
+    const up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up) }
+    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
+  }
+  const hover = (e: React.PointerEvent) => { if (tip.current) { const t = when(e.clientX); tip.current.textContent = fmt(t, p.fps); tip.current.style.left = `${clamp(t / len, 0.04, 0.96) * 100}%` } }
+  return <div className="scrub" ref={bar} role="slider" tabIndex={0} aria-label="Position in the video" aria-valuemin={0} aria-valuemax={len} onPointerDown={down} onPointerMove={hover}>
+    <div className="scrubline"><div ref={fill} />{cuts.map((t) => <i key={t} style={{ left: `${(t / len) * 100}%` }} />)}</div>
+    <b ref={knob} /><span ref={tip} />
+  </div>
+}
+
 function EditMonitor() {
   const p = useS((s) => s.project)!
   const fonts = useS((s) => s.fonts)
@@ -390,7 +463,7 @@ function EditMonitor() {
   useEffect(() => { clock.loop = loop }, [loop])
 
   const all = useMemo(() => layersOf(p), [p])
-  const show = all.filter((l) => l.c.start < near + 3 && l.to > near - 0.2 && !(l.t.hidden && l.t.kind === 'video'))
+  const show = all.filter((l) => l.c.start < near + 3 && l.to > near - (playing ? 0.2 : 3) && !(l.t.hidden && l.t.kind === 'video'))
   const [W, H] = size
   const len = length(p)
 
@@ -416,7 +489,7 @@ function EditMonitor() {
         <div className={'stage' + (tool === 'point' ? ' pointing' : '')} style={{ width: W, height: H }} onPointerDown={point}>
           <div className="picture">
             {show.map((l) => <LayerView key={l.c.id} l={l} W={W} H={H} media={findMedia(p, l.c.mediaId)} fonts={fonts} fps={p.fps} end={len} />)}
-            {WEBKIT && <ExactFrame p={p} layers={show} />}
+            <ExactFrame p={p} layers={show} />
           </div>
           <div className="hclip"><Handles W={W} H={H} /></div>
           {region && <div className="region" style={{ left: region.X * W, top: region.Y * H, width: region.W * W, height: region.H * H }} />}
@@ -428,6 +501,7 @@ function EditMonitor() {
           {len === 0 && <div className="empty" onPointerDown={(e) => e.stopPropagation()}><NextStep /></div>}
         </div>
       </div>
+      {len > 0 && <Scrub p={p} len={len} />}
       <div className="transport">
         <span className="tc" ref={time}>00:00:00</span>
         <div className="keys">

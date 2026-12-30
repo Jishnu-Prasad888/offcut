@@ -603,6 +603,21 @@ func (v *Server) media(w http.ResponseWriter, r *http.Request) {
 		f = media.File(m, "strip.jpg")
 	case "peaks":
 		f = media.File(m, "peaks.bin")
+	case "still":
+		t, err := strconv.ParseFloat(r.URL.Query().Get("t"), 64)
+		if err != nil || !(t >= 0) || m.Kind != "video" {
+			http.Error(w, "bad time", 400)
+			return
+		}
+		b, err := media.Still(r.Context(), m, t)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "max-age=3600") // the address holds the file's key and the time
+		_, _ = w.Write(b)
+		return
 	default:
 		http.Error(w, "not found", 404)
 		return

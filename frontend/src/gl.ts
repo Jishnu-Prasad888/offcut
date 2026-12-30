@@ -82,6 +82,13 @@ export class Painter {
     gl.useProgram(x.p)
     return x.u
   }
+  /** True when the frame just drawn came out black or empty. Only valid right after draw(). */
+  blank() {
+    const gl = this.gl
+    if (!gl || gl.isContextLost()) return true
+    const w = this.cv.width, row = new Uint8Array(w * 4)
+    return [0.15, 0.35, 0.5, 0.65, 0.85].every((y) => { gl.readPixels(0, Math.floor(this.cv.height * y), w, 1, gl.RGBA, gl.UNSIGNED_BYTE, row); return row.every((v, i) => i % 4 === 3 || v < 3) })
+  }
   /** Draws one frame. sw and sh are the source's size, u is px per 1080th. */
   draw(from: HTMLVideoElement | HTMLImageElement | string, c: Clip, w: number, h: number, sw: number, sh: number, u: number, t: number, fps: number) {
     const gl = this.gl
