@@ -67,7 +67,7 @@ func (p *Project) whole(ids []string) []string {
 func inStep(a, b *Clip) bool {
 	near := func(x, y float64) bool { return math.Abs(x-y) < 1e-3 }
 	return a.Kind == "media" && b.Kind == "media" && !a.Freeze && !b.Freeze && a.Reverse == b.Reverse &&
-		near(a.Start, b.Start) && near(a.Duration, b.Duration) && near(a.In, b.In) && near(a.Speed, b.Speed)
+		near(a.Start, b.Start) && near(a.Duration, b.Duration) && near(a.In, b.In) && near(a.Speed, b.Speed) && slices.Equal(a.Ramp, b.Ramp)
 }
 
 // lead finds the clip to change the timing of: for a sound, the picture it is in
@@ -89,6 +89,7 @@ func (p *Project) follow(c, was *Clip, keys func(*Clip)) {
 	for _, x := range p.mates(c) {
 		if inStep(x.c, was) {
 			x.c.Start, x.c.Duration, x.c.In, x.c.Speed, x.c.Reverse = c.Start, c.Duration, c.In, c.Speed, c.Reverse
+			x.c.Ramp = slices.Clone(c.Ramp)
 			if keys != nil {
 				keys(x.c)
 			}
@@ -229,6 +230,7 @@ func (p *Project) liftSound(c *Clip) *Clip {
 	k := defaultClip("media")
 	k.ID, k.MediaID, k.Name = p.id("c"), c.MediaID, c.Name
 	k.Start, k.In, k.Duration, k.Speed, k.Reverse = c.Start, c.In, c.Duration, c.Speed, c.Reverse
+	k.Ramp = slices.Clone(c.Ramp)
 	k.Volume, k.FadeIn, k.FadeOut, k.Denoise, k.Normalize = c.Volume, c.FadeIn, c.FadeOut, c.Denoise, c.Normalize
 	k.Bass, k.Treble, k.Pan, k.Voice, k.Transition = c.Bass, c.Treble, c.Pan, c.Voice, c.Transition
 	if v := c.Keys["volume"]; len(v) > 0 {

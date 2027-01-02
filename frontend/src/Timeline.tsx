@@ -5,7 +5,7 @@ import { clock, onTick, seek, toggle } from './clock'
 import { agentName, call, attempt, edit, findMedia, fmt, get, length, mediaUrl, preparing, about, fresh, set, useS, withGroup } from './store'
 import type { Assets, Clip, Media, Op, Project, Task, Track } from './types'
 import { AskBox } from './AskBox'
-import { at as volAt } from './anim'
+import { at as volAt, played } from './anim'
 
 const HEAD = 128, RULER = 26, VH = 60, AH = 44, GAP = 3
 const heightOf = (t: Track) => (t.kind === 'video' ? VH : AH)
@@ -85,7 +85,7 @@ const ClipView = memo(function ClipView({ c, t, m, a, pps, x0, x1, sel, mate, ta
       else if (l.pps !== pps) l.x = (l.x + slid.by - l.by - c.start * (pps - l.pps)) % tw
       l.pps = pps; l.by = slid.by; l.fit = slid.fit
       for (let i = Math.floor((vx0 - l.x) / tw); i * tw + l.x < vx1; i++) {
-        const x = i * tw + l.x, lt = Math.max(0, Math.min(c.duration, (x + tw / 2) / pps)), src = m.kind === 'image' ? 0 : c.freeze ? c.in : c.reverse ? c.in + (c.duration - lt) * c.speed : c.in + lt * c.speed
+        const x = i * tw + l.x, lt = Math.max(0, Math.min(c.duration, (x + tw / 2) / pps)), src = m.kind === 'image' ? 0 : c.freeze ? c.in : c.reverse ? c.in + (c.duration - lt) * c.speed : c.in + played(c, lt)
         const n = Math.max(0, Math.min(s.count - 1, Math.round(src / g2) * g2 / s.interval | 0))
         g.drawImage(im, (n % s.cols) * s.w, Math.floor(n / s.cols) * s.h, s.w, s.h, x - vx0, 0, tw, ph)
       }
@@ -98,7 +98,7 @@ const ClipView = memo(function ClipView({ c, t, m, a, pps, x0, x1, sel, mate, ta
       for (let x = 0; x < cw; x++) {
         const lt = (x + vx0) / pps
         let q = 0
-        const i0 = Math.floor((c.reverse ? c.in + (c.duration - lt) * c.speed : c.in + lt * c.speed) * 50)
+        const i0 = Math.floor((c.reverse ? c.in + (c.duration - lt) * c.speed : c.in + played(c, lt)) * 50)
         for (let i = i0; i <= i0 + per; i++) q = Math.max(q, pk[i] ?? 0)
         let v = Math.pow(q / 255, 0.6) * Math.min(2, volAt(c, 'volume', lt))
         if (c.fadeIn) v *= Math.min(1, lt / c.fadeIn)

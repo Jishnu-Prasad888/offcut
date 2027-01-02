@@ -51,14 +51,15 @@ type Track struct {
 }
 
 type Clip struct {
-	ID       string  `json:"id"`
-	Kind     string  `json:"kind"` // media, text, color, graphic, adjust
-	MediaID  string  `json:"mediaId,omitempty"`
-	Name     string  `json:"name"`
-	Start    float64 `json:"start"`    // seconds on the timeline
-	Duration float64 `json:"duration"` // seconds on the timeline
-	In       float64 `json:"in"`       // seconds into the source
-	Speed    float64 `json:"speed"`
+	ID       string    `json:"id"`
+	Kind     string    `json:"kind"` // media, text, color, graphic, adjust
+	MediaID  string    `json:"mediaId,omitempty"`
+	Name     string    `json:"name"`
+	Start    float64   `json:"start"`    // seconds on the timeline
+	Duration float64   `json:"duration"` // seconds on the timeline
+	In       float64   `json:"in"`       // seconds into the source
+	Speed    float64   `json:"speed"`
+	Ramp     []float64 `json:"ramp,omitempty"` // a speed curve: see ramp.go
 
 	Volume    float64 `json:"volume"` // 1 = unchanged, max 4
 	Muted     bool    `json:"muted"`
@@ -336,6 +337,7 @@ func (c *Clip) Clone() *Clip {
 		k.Text = &t
 	}
 	k.Effects = append([]Effect{}, c.Effects...)
+	k.Ramp = append([]float64(nil), c.Ramp...)
 	k.Keys = make(map[string][]Key, len(c.Keys))
 	for p, ks := range c.Keys {
 		k.Keys[p] = append([]Key{}, ks...)

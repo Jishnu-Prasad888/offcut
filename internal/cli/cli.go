@@ -24,6 +24,7 @@ import (
 	"offcut/internal/media"
 	"offcut/internal/project"
 	"offcut/internal/render"
+	"offcut/internal/sfx"
 )
 
 type Call struct {
@@ -111,7 +112,7 @@ func helpFor(cmd string) string {
 var kvRe = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9]+)?)=((?s).*)$`)
 
 func (r *run) parse(cmd string, args []string) error {
-	takesKV := slices.Contains([]string{"set", "add", "text", "color", "track", "project", "graphic", "adjust", "effect"}, cmd)
+	takesKV := slices.Contains([]string{"set", "add", "text", "color", "track", "project", "graphic", "adjust", "effect", "sound", "ramp"}, cmd)
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "-o" {
@@ -481,7 +482,7 @@ func (r *run) do(cmd string) error {
 		"silences": {"db", "min"}, "scenes": {"threshold"}, "transcribe": {"lang", "model"}, "remove-silence": {"db", "min", "pad"},
 		"add": {"in", "out", "at", "track", "duration", "for", "insert", "overwrite", "free"}, "text": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "color": {"at", "for", "duration", "track", "insert", "overwrite", "free"},
 		"slip": {"to", "by"}, "move": {"to", "by", "track", "ripple", "insert", "overwrite", "free"}, "trim": {"start", "end", "in", "out", "duration", "ripple", "overwrite"},
-		"split": {"at", "all"}, "delete": {"ripple"}, "cut": {"tracks", "leave-gap"}, "speed": {"ripple"}, "transition": {}, "gaps": {"track"}, "captions": {"at", "lang"},
+		"split": {"at", "all"}, "delete": {"ripple"}, "cut": {"tracks", "leave-gap"}, "speed": {"ripple"}, "ramp": {}, "sounds": {}, "sound": {"at", "for", "duration"}, "transition": {}, "gaps": {"track"}, "captions": {"at", "lang"},
 		"graphic": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "graphics": {"code"}, "adjust": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "effect": {}, "effects": {}, "key": {"clear"},
 		"greenscreen": {}, "freeze": {"at", "for"}, "beats": {"markers"}, "duck": {"to"}, "match": {}, "process": {},
 		"undo": {"task"}, "redo": {}, "export": {"out-file", "preset", "from", "to", "encoder", "overwrite"}, "ask": {"agent", "clips", "from", "to", "at", "reply", "no-wait"},
@@ -494,7 +495,7 @@ func (r *run) do(cmd string) error {
 		return err
 	}
 	if n, ok := map[string]int{"timeline": 0, "media": 0, "history": 0, "fonts": 0, "guide": 1, "tasks": 0, "graphics": 0, "effects": 0, "adjust": 0, "gaps": 0, "undo": 0, "redo": 0, "export": 0, "sheet": 0, "project": 0,
-		"clip": 1, "frame": 1, "look": 1, "silences": 1, "scenes": 1, "transcribe": 1, "remove-silence": 1, "add": 1, "color": 1, "greenscreen": 1, "freeze": 1, "beats": 1, "duck": 1, "batch": 1, "cut": 2, "match": 2, "process": 2, "graphic": 2}[cmd]; ok && len(r.pos) > n {
+		"clip": 1, "frame": 1, "look": 1, "silences": 1, "scenes": 1, "transcribe": 1, "remove-silence": 1, "add": 1, "color": 1, "greenscreen": 1, "freeze": 1, "beats": 1, "duck": 1, "sound": 1, "sounds": 0, "batch": 1, "cut": 2, "match": 2, "process": 2, "graphic": 2}[cmd]; ok && len(r.pos) > n {
 		return fmt.Errorf("%s does not take %q. %s", cmd, r.pos[n], strings.TrimSpace(helpFor(cmd)))
 	}
 	var terr error
@@ -727,7 +728,7 @@ func (r *run) do(cmd string) error {
 		for _, t := range graphic.Templates() {
 			var f []string
 			for _, x := range t.Fields {
-				f = append(f, fmt.Sprintf("%s=%q", x.Name, strings.Replace(x.Default, "media:", "m1@0", 1)))
+				f = append(f, fmt.Sprintf("%s=%q", x.Name, strings.Replace(strings.Replace(x.Default, graphic.Small, "media:", 1), "media:", "m1@0", 1)))
 			}
 			fmt.Fprintf(r.out, "%-12s %s\n             %s\n", t.ID, t.About, strings.Join(f, " "))
 		}
@@ -923,6 +924,74 @@ func (r *run) do(cmd string) error {
 			return fmt.Errorf("%q is not a speed", r.pos[n])
 		}
 		return ap(project.Op{Op: "clip.speed", IDs: r.pos[:n], Value: &v, Ripple: ripple})
+	case "ramp":
+		if err := r.need(2, "ramp <ids...> "+strings.Join(project.RampNames(), "|")+"|none|3,0.5,3 [strength=1]"); err != nil {
+			return err
+		}
+		n := len(r.pos) - 1
+		o := project.Op{Op: "clip.ramp", IDs: r.pos[:n], Kind: r.pos[n]}
+		if strings.Contains(o.Kind, ",") {
+			for _, s := range strings.Split(o.Kind, ",") {
+				v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+				if err != nil {
+					return fmt.Errorf("%q is not a speed", s)
+				}
+				o.Curve = append(o.Curve, v)
+			}
+			o.Kind = ""
+		}
+		if s, ok := r.raw["strength"]; ok {
+			v, err := strconv.ParseFloat(s, 64)
+			if err != nil {
+				return fmt.Errorf("%q is not a strength", s)
+			}
+			o.Value = &v
+		}
+		if err := ap(o); err != nil {
+			return err
+		}
+		p, _ := r.s.Store.Get()
+		for _, id := range r.pos[:n] {
+			if _, c := p.FindClip(id); c != nil && len(c.Ramp) > 1 {
+				lo, hi := math.Inf(1), 0.0
+				for t := 0.0; t <= c.Duration; t += p.Frame() {
+					lo, hi = math.Min(lo, c.RateAt(t)), math.Max(hi, c.RateAt(t))
+				}
+				fmt.Fprintf(r.out, "  %s runs from %.2gx to %.2gx\n", id, lo, hi)
+				if m := p.FindMedia(c.MediaID); m != nil && lo*m.FPS < 14 {
+					fmt.Fprintf(r.out, "  At its slowest it shows only %.0f pictures a second and will look jerky. Use a faster clip speed first (offcut speed %s %.2g), or a lower strength\n", lo*m.FPS, id, c.Speed*14/(lo*m.FPS)+0.1)
+				}
+			}
+		}
+		return nil
+	case "sounds":
+		for _, s := range sfx.All {
+			fmt.Fprintf(r.out, "%-10s %5.2fs  %s\n", s.ID, s.Seconds, s.About)
+		}
+		return nil
+	case "sound":
+		if err := r.need(1, "sound <name> [--at t] [--for seconds] [volume=1]. `offcut sounds` lists them"); err != nil {
+			return err
+		}
+		at := 0.0
+		if t := T("at"); t != nil {
+			at = *t
+		}
+		long := 0.0
+		if t := T("for", "duration"); t != nil {
+			long = *t
+		}
+		if terr != nil {
+			return terr
+		}
+		id, err := r.s.Sound(r.ctx, r.who, r.pos[0], at, long, r.kv)
+		if err != nil {
+			return err
+		}
+		r.p, _ = r.s.Store.Get()
+		_, c := r.p.FindClip(id)
+		fmt.Fprintf(r.out, "%s  %s, %.2f to %.2f\n", id, r.pos[0], c.Start, c.End())
+		return nil
 	case "transition":
 		if err := r.need(2, "transition <ids...> crossfade [seconds]"); err != nil {
 			return err

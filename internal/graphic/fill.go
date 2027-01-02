@@ -57,6 +57,10 @@ func Fields(svg string) []Field {
 	return out
 }
 
+// Small is the default of a footage field that is only ever shown small, such as
+// one of many cards. It is read at less than half size, which is far quicker.
+const Small = "media:small"
+
 // IsScene tells code, drawn by package scene, from an SVG drawing.
 func IsScene(src string) bool {
 	s := strings.TrimSpace(src)

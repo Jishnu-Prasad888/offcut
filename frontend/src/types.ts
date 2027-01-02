@@ -10,7 +10,7 @@ export type Field = { name: string; default: string; kind: 'text' | 'color' | 'n
 export type Template = { id: string; about: string; svg: string; fields: Field[] }
 export type Text = { content: string; font: string; size: number; bold: boolean; color: string; align: 'left' | 'center' | 'right'; lineHeight: number; outline: number; outlineColor: string; shadow: boolean; box: boolean; boxColor: string; boxOpacity: number }
 export type Clip = {
-  id: string; kind: 'media' | 'text' | 'color' | 'graphic' | 'adjust'; mediaId?: string; name: string; start: number; duration: number; in: number; speed: number
+  id: string; kind: 'media' | 'text' | 'color' | 'graphic' | 'adjust'; mediaId?: string; name: string; start: number; duration: number; in: number; speed: number; ramp?: number[]
   volume: number; muted: boolean; denoise: boolean; normalize: boolean; fadeIn: number; fadeOut: number
   fit: 'contain' | 'cover' | 'stretch'; x: number; y: number; scale: number; rotation: number; opacity: number; flipH: boolean; motion: string
   reverse: boolean; freeze: boolean; blend: string; crop: Crop; mask: Mask; key: ChromaKey; effects: Effect[]; keys: Record<string, Key[]>; lut: string; graphic?: Graphic

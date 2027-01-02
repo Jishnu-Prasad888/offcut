@@ -1,5 +1,5 @@
 // Flying down a tunnel of light with your clips rushing past
-// {{title|FASTER}} {{clip1|media:}} {{clip2|media:}} {{clip3|media:}} {{clip4|media:}} {{a|#3d5cff}} {{b|#ff2e7e}} {{speed|1|0.3..2}}
+// {{title|FASTER}} {{clip1|media:small}} {{clip2|media:small}} {{clip3|media:small}} {{clip4|media:small}} {{a|#3d5cff}} {{b|#ff2e7e}} {{speed|1|0.3..2}}
 finish({ blur: 10, bloom: 0.55, bloomFrom: 0.55, split: 0.5, vignette: 0.45, grain: 0.2 })
 const tube = shader(`uniform vec3 a,b; uniform float fly; vec4 image(vec2 uv){ vec2 p=(uv-.5)*vec2(res.x/res.y,1.); p+=vec2(sin(fly*.11),cos(fly*.13))*.05; float r=length(p)+1e-4, g=atan(p.y,p.x)/6.28318+.5; float z=.32/r+fly;
   float n=64.; float lane=floor(g*n); float h=hash(vec2(lane,3.)); float s=fract(z*(.16+h*.2)+h*17.); float streak=pow(s,9.)*smoothstep(.5,.15,abs(fract(g*n)-.5)); streak*=step(.45,h);

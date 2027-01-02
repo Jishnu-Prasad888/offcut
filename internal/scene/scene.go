@@ -116,7 +116,9 @@ func Values(src string, given map[string]string) (vals map[string]any, inputs ma
 			}
 			vals[f.Name] = n
 		case "media":
-			inputs[f.Name] = strings.TrimPrefix(v, "media:")
+			if inputs[f.Name] = strings.TrimPrefix(v, "media:"); v == graphic.Small {
+				inputs[f.Name] = ""
+			}
 		default:
 			vals[f.Name] = v
 		}
@@ -210,7 +212,8 @@ func get() (*engine, error) {
 		b := make([]byte, 16)
 		_, _ = rand.Read(b)
 		one = &engine{base: "http://" + l.Addr().String(), key: hex.EncodeToString(b), shots: map[string]*Shot{}, jobs: map[string]*job{}, queue: make(chan *job, 256)}
-		go func() { _ = (&http.Server{Handler: one.routes(), ReadHeaderTimeout: 10 * time.Second}).Serve(l) }()
+		// No time limits: the browser opens connections early, and one closed under it fails a request.
+		go func() { _ = (&http.Server{Handler: one.routes()}).Serve(l) }()
 	})
 	return one, oneErr
 }
@@ -237,6 +240,10 @@ func Input(p *project.Project, c *project.Clip, local, dur float64, w, h int) ([
 	s := &Shot{t: c.In + local, n: max(1, int(dur*p.FPS+0.5)), w: w, h: h}
 	u := float64(min(p.Width, p.Height)) / 1080
 	s.setup = Setup{Code: c.Graphic.SVG, Values: vals, Inputs: []string{}, Fonts: fonts.Names(), W: float64(p.Width) / u, H: float64(p.Height) / u, K: float64(w) / (float64(p.Width) / u), End: end, FPS: p.FPS, PW: w, PH: h, Pixels: true}
+	small := map[string]bool{}
+	for _, f := range graphic.Fields(c.Graphic.SVG) {
+		small[f.Name] = f.Default == graphic.Small
+	}
 	for name, v := range ins {
 		s.setup.Inputs = append(s.setup.Inputs, name)
 		id, start, speed := Source(v)
@@ -247,7 +254,11 @@ func Input(p *project.Project, c *project.Clip, local, dur float64, w, h int) ([
 		if m == nil || m.Kind == "audio" {
 			return nil, fmt.Errorf("the scene's %s needs a video or picture: there is no %q in the project", name, id)
 		}
-		k := min(1, float64(max(w, h))/float64(max(m.Width, m.Height)))
+		side := max(w, h)
+		if small[name] {
+			side = side * 2 / 5
+		}
+		k := min(1, float64(side)/float64(max(m.Width, m.Height)))
 		f := feed{Name: name, W: max(2, int(float64(m.Width)*k)&^1), H: max(2, int(float64(m.Height)*k)&^1), Still: m.Kind == "image"}
 		vf := fmt.Sprintf("scale=%d:%d:%s:out_range=pc", f.W, f.H, media.InMatrix(m))
 		if f.Still {
@@ -288,7 +299,7 @@ func Trouble(args []string) error {
 	defer one.mu.Unlock()
 	for _, a := range args {
 		if _, id, ok := strings.Cut(a, one.key+"/out/"); ok {
-			if s := one.shots[id]; s != nil && s.fail != nil {
+			if s := one.shots[id]; s != nil && s.fail != nil && !errors.Is(s.fail, context.Canceled) { // cancelled: ffmpeg had all it wanted
 				return s.fail
 			}
 		}
@@ -414,6 +425,9 @@ func (j *job) stop(err error) {
 	j.mu.Unlock()
 }
 
+// Patience is how long one picture may take.
+var Patience = 40 * time.Second
+
 // out is what ffmpeg reads: the frames one after another, drawn as it asks.
 func (e *engine) out(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
@@ -462,7 +476,12 @@ func (e *engine) out(w http.ResponseWriter, r *http.Request) {
 	row := j.shot.w * 4
 	flip := make([]byte, row*j.shot.h)
 	for i := 0; i < j.N; i++ {
-		late := time.AfterFunc(40*time.Second, func() { j.stop(errors.New("one picture took over 40 seconds to draw")) })
+		late := time.AfterFunc(Patience, func() {
+			j.stop(fmt.Errorf("one picture took over %.0f seconds to draw. Look for a loop that never ends", Patience.Seconds()))
+			e.mu.Lock()
+			e.kill() // it may be stuck for good, and the next scene needs a working one
+			e.mu.Unlock()
+		})
 		j.mu.Lock()
 		for j.px[i] == nil && j.err == nil {
 			j.cond.Wait()
@@ -516,7 +535,8 @@ func (e *engine) launch() error {
 	if b == "" {
 		return errNoBrowser
 	}
-	d, err := os.MkdirTemp("", "offcut-scene")
+	sweep()
+	d, err := os.MkdirTemp("", fmt.Sprintf("offcut-scene-%d-", os.Getpid()))
 	if err != nil {
 		return err
 	}
@@ -540,7 +560,7 @@ func (e *engine) launch() error {
 	go func() {
 		_ = cmd.Wait()
 		stop()
-		os.RemoveAll(d)
+		wipe(d)
 		e.mu.Lock()
 		if e.cmd == cmd {
 			e.cmd = nil
@@ -588,7 +608,35 @@ func (e *engine) kill() {
 		e.stop()
 		d := e.dir
 		e.cmd = nil
-		time.AfterFunc(300*time.Millisecond, func() { os.RemoveAll(d) })
+		go wipe(d)
+	}
+}
+
+// wipe removes the browser's folder. Its last processes may still be writing there, so it looks twice.
+func wipe(d string) {
+	for range 40 {
+		_ = os.RemoveAll(d)
+		time.Sleep(50 * time.Millisecond)
+		if _, err := os.Stat(d); err != nil {
+			return
+		}
+	}
+}
+
+// sweep removes folders left by an Offcut that was stopped by force.
+func sweep() {
+	if _, err := os.Stat("/proc/self"); err != nil {
+		return
+	}
+	ds, _ := filepath.Glob(filepath.Join(os.TempDir(), "offcut-scene-*"))
+	for _, d := range ds {
+		pid, _, _ := strings.Cut(strings.TrimPrefix(filepath.Base(d), "offcut-scene-"), "-")
+		if _, err := strconv.Atoi(pid); err != nil {
+			continue
+		}
+		if _, err := os.Stat("/proc/" + pid); err != nil {
+			_ = os.RemoveAll(d)
+		}
 	}
 }
 
@@ -601,8 +649,7 @@ func Close() {
 		one.mu.Unlock()
 		if cmd != nil {
 			stop()
-			time.Sleep(50 * time.Millisecond)
-			_ = os.RemoveAll(d)
+			wipe(d)
 		}
 	}
 }

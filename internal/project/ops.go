@@ -16,6 +16,7 @@ type Op struct {
 	ID       string            `json:"id,omitempty"`
 	IDs      []string          `json:"ids,omitempty"`
 	Track    string            `json:"track,omitempty"`
+	Curve    []float64         `json:"curve,omitempty"`
 	Media    string            `json:"media,omitempty"`
 	At       *float64          `json:"at,omitempty"`
 	From     *float64          `json:"from,omitempty"`
@@ -72,7 +73,7 @@ func (o *Op) named(ids map[string]string) error {
 }
 
 // these belong to an operation of their own, not to a change of settings
-var elsewhere = map[string]string{"start": "use move", "duration": "use trim", "in": "use trim", "speed": "use speed", "keys": "use key", "effects": "use effect", "graphic": "use graphic", "freeze": "use freeze", "group": "use group and ungroup"}
+var elsewhere = map[string]string{"start": "use move", "duration": "use trim", "in": "use trim", "speed": "use speed", "ramp": "use ramp", "keys": "use key", "effects": "use effect", "graphic": "use graphic", "freeze": "use freeze", "group": "use group and ungroup"}
 
 // fresh refuses settings that would contradict what a new clip is made from.
 func fresh(set map[string]any) error {
@@ -297,6 +298,9 @@ func (p *Project) apply(o *Op) (created []string, label string, err error) {
 		slices.Sort(ks)
 		return nil, "Change " + strings.Join(ks, ", "), nil
 
+	case "clip.ramp":
+		return p.ramp(o)
+
 	case "graphic.set": // change a graphic's fields, or its drawing
 		for _, id := range o.ids() {
 			_, c, err := p.editable(id)
@@ -342,7 +346,7 @@ func (p *Project) apply(o *Op) (created []string, label string, err error) {
 		}
 		k := c.Clone()
 		k.ID, k.Freeze, k.Muted, k.Reverse, k.Group = p.id("c"), true, true, false, ""
-		k.In = c.In + (at-c.Start)*c.Speed
+		k.In, k.Ramp = c.Source(at-c.Start), nil
 		if c.Reverse {
 			k.In = math.Max(0, c.In+(c.End()-at)*c.Speed-p.Frame())
 		}
@@ -1022,7 +1026,13 @@ func (p *Project) splitAt(t *Track, c *Clip, at float64) *Clip {
 	if c.Reverse && !c.Freeze {
 		c.In += (c.Duration - left) * c.Speed
 	} else if !c.Freeze {
-		k.In = c.In + left*c.Speed
+		k.In = c.Source(left)
+		if x := left / c.Duration; len(c.Ramp) > 1 { // each half keeps its part of the curve, so nothing on screen changes
+			all, y := c.Duration*c.Speed, c.Warp(x)
+			r := c.Ramp
+			c.Ramp, k.Ramp = part(r, 0, x), part(r, x, 1)
+			c.Speed, k.Speed = all*y/left, all*(1-y)/(c.Duration-left)
+		}
 	}
 	if c.Graphic != nil && c.Graphic.Length == 0 { // both halves keep the timing of the whole
 		c.Graphic.Length, k.Graphic.Length = c.Duration, c.Duration
@@ -1303,6 +1313,16 @@ func patchClip(c *Clip, set map[string]any) error {
 	}
 	m := toMap(c)
 	for k, v := range set {
+		if _, own := m[k]; !own && !strings.Contains(k, ".") { // contrast means color.contrast, and size text.size
+			for _, part := range []string{"text", "color"} {
+				if sub, ok := m[part].(map[string]any); ok {
+					if _, ok := sub[k]; ok {
+						k = part + "." + k
+						break
+					}
+				}
+			}
+		}
 		parts := strings.Split(k, ".")
 		if len(parts) == 1 {
 			if sub, ok := v.(map[string]any); ok { // {"text":{"size":90}}
@@ -1462,7 +1482,9 @@ var (
 
 // footageID takes the file out of "m3@2.5*0.5", which is how a scene names footage.
 func footageID(v string) string {
-	v = strings.TrimPrefix(v, "media:")
+	if v = strings.TrimPrefix(v, "media:"); v == "small" {
+		return ""
+	}
 	if i := strings.IndexAny(v, "@*"); i >= 0 {
 		v = v[:i]
 	}

@@ -92,10 +92,12 @@ The key is stored in `~/.config/offcut/settings.json`, readable only by you.
 - **Compositing:** green or blue screen, masks with soft edges, crop, eight blend modes, adjustment layers.
 - **Animation:** keyframes for size, position, turn, opacity, volume and blur, with six kinds of movement. Click the diamond beside a slider.
 - **Colour:** brightness, contrast, colour, warmth, hue, shadows, highlights, mid tones, sepia, .cube LUTs, looks.
-- **Time:** speed, play backwards, freeze frame. **Transitions:** fifteen.
+- **Time:** speed, speed curves you can drag (slow in the middle, whip at the ends), play backwards, freeze frame. **Transitions:** fifteen.
 - **Picture and sound apart:** a video lands as two clips on their own tracks, grouped so they move and cut together. Each has its own
   settings, and Ungroup (Ctrl+Shift+G) separates them.
 - **Getting around:** Ctrl and the mouse wheel zooms the timeline, Shift and the wheel moves along it.
+- **Sound effects:** seventeen made on your computer, so there is no licence to worry about: whooshes, hits, risers, drops, clicks, typing.
+  Each lands on the moment you choose, so a riser ends there and a whoosh is loudest there.
 - **Sound:** fades, volume keyframes, bass, treble, left and right, noise, loudness, voice clean-up, microphone recording (Linux and macOS).
 
 ### Writing SVG graphics
@@ -147,6 +149,7 @@ or your own Whisper: `whisper`, or `whisper-cli` with `OFFCUT_WHISPER_MODEL` poi
 
     internal/project   the edit, every operation, undo
     internal/render    ffmpeg graphs, effects, segments, exports
+    internal/sfx       sound effects, worked out from scratch
     internal/scene     scenes: the sandbox, and the hidden browser that draws them for an export
     internal/graphic   SVG fields, safety checks, animation, templates
     internal/media     probing, preview copies, waveforms, silence, scenes, beats, stabilising, Whisper

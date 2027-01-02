@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, u
 import { Crosshair, Mic, Pause, Play, Repeat, SkipBack, SkipForward, StepBack, StepForward, X } from 'lucide-react'
 import { clock, isPlaying, onPlay, onTick, poke, seek, toggle } from './clock'
 import { clearLive, conn, edit, eff, findClip, findMedia, fmt, fresh, get, length, mediaUrl, set, setLive, smart, toast, useS } from './store'
-import { at, keyed, putKey } from './anim'
+import { at, keyed, played, putKey, rateAt } from './anim'
 import { needsGL, Painter } from './gl'
 import { fill as fillSVG, isScene } from './graphic'
 import { SceneView } from './Scene'
@@ -171,12 +171,12 @@ const LayerView = ({ l, W, H, media, fonts, fps, end }: { l: Layer; end: number;
     const el = av.current
     if (el && timed) {
       const end = c.in + c.duration * c.speed
-      const src = c.freeze ? c.in : c.reverse ? end - lt * c.speed - c.speed / fps : c.in + lt * c.speed
+      const src = c.freeze ? c.in : c.reverse ? end - lt * c.speed - c.speed / fps : c.in + played(c, lt)
       const want = clamp(src, 0, Math.max(0, media!.duration - 0.04))
       const inside = on && src < media!.duration
       if (playing && inside && !c.freeze && !c.reverse) {
         asked.current = [null, -1, 0]; ran.current = performance.now()
-        el.playbackRate = c.speed
+        el.playbackRate = clamp(rateAt(c, lt), 0.07, 15)
         if (el.paused && el.readyState >= 2) { el.currentTime = want; el.play().catch(() => {}) }
         else if (!el.seeking && Math.abs(el.currentTime - want) > 0.18) el.currentTime = want
         let v = l.t.muted || l.t.hidden || c.muted ? 0 : at(c, 'volume', lt)

@@ -123,3 +123,29 @@ func TestSceneTemplates(t *testing.T) {
 		})
 	}
 }
+
+// A scene that never finishes is given up on, and the next one still draws.
+func TestSceneStuck(t *testing.T) {
+	was := scene.Patience
+	scene.Patience = 3 * time.Second
+	defer func() { scene.Patience = was }()
+	p := sceneProject(t, "function draw(t) { while (true) {} }", nil)
+	err := Frame(context.Background(), p, 0, 0, filepath.Join(t.TempDir(), "a.png"))
+	if err == nil || !strings.Contains(err.Error(), "never ends") {
+		t.Fatal(err)
+	}
+	p = sceneProject(t, "function draw(t) { ctx.fillStyle = '#00ff00'; ctx.fillRect(0, 0, W, H) }", nil)
+	if got := pixel(t, p, 0, 100, 100); !near(got, [3]int{0, 255, 0}) {
+		t.Error(got)
+	}
+}
+
+// A scene that breaks halfway must fail the export, not hold its last picture.
+func TestSceneBreaksHalfway(t *testing.T) {
+	p := sceneProject(t, "function draw(t) { if (t > 0.4) throw new Error('ran out'); ctx.fillStyle = '#00ff00'; ctx.fillRect(0, 0, W, H) }", nil)
+	d := t.TempDir()
+	j := Job{Preset: "standard", Out: filepath.Join(d, "a.mp4"), CacheIn: d}
+	if _, err := Export(context.Background(), p, j, func(float64, string) {}); err == nil || !strings.Contains(err.Error(), "ran out") {
+		t.Error("want the script's own error, got", err)
+	}
+}

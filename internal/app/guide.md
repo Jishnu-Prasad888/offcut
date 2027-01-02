@@ -49,6 +49,11 @@ If captions or `transcribe` say they need a download, tell the user to press "Se
     offcut delete <ids...> [--ripple]
     offcut cut <from> <to> [--tracks V1,A1] [--leave-gap]    removes time from the edit
     offcut speed <ids...> 1.5 [--ripple]
+    offcut ramp c4 hit [strength=1]                           speed curve: hit speed-up slow-down pulse edges none, or 3,0.5,3
+                                                              the length stays; give it more footage first (speed 2 or 3)
+    offcut sounds                                             sound effects Offcut makes itself, no licence needed
+    offcut sound whoosh --at 4.2 [--for 1] [volume=0.7]       lands at that time: a hit starts there,
+                                                              a whoosh peaks there, a riser ends there
     offcut transition <ids...> <type> [seconds]              how a clip enters
     offcut duplicate <ids...> | detach <ids...> | gaps
     offcut group <ids...> | ungroup <ids...>

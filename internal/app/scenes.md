@@ -22,6 +22,7 @@ Math.random gives the same numbers each time. There is no network, no page and n
 ## Fields
 Put them in a comment. They become controls for the person, and `v.name` in the code:
 `{{title|Words}}` text, `{{accent|#ff5a1f}}` colour, `{{count|12}}` number, `{{amount|1|0..2}}` slider, `{{clip|media:}}` footage.
+For footage that is only shown small, such as one card of many, write `{{clip|media:small}}`: it is read at less than half size and draws much faster.
 Make every word, main colour and shot a field. Footage is set as `clip=m2`, `clip=m2@3.5` (start 3.5 s in) or
 `clip=m2@3.5*0.5` (at half speed). It plays by itself; read the current picture from `footage.clip` (null if not chosen).
 

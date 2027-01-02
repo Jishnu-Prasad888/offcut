@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Blend, FileCode2, FileVideo, Film, FolderPlus, Image as Img, Layers, Music, Palette, Search, Sparkles, Trash2, Type, Wand2 } from 'lucide-react'
+import { ArrowUp, Blend, FileCode2, FileVideo, Film, FolderPlus, Image as Img, Layers, Music, Palette, Play, Search, Sparkles, Square, Trash2, Type, Volume2, Wand2 } from 'lucide-react'
 import { clock } from './clock'
 import { agentName, ask, attempt, call, conn, edit, findClip, findMedia, importPaths, length, mediaUrl, preparing, about as aboutPrep, set, setUpTool, short, smart, toast, useS } from './store'
 import { fields, fill as fillSVG, isScene } from './graphic'
@@ -165,7 +165,18 @@ async function openSVG() {
   if (r?.svg) addAtHead({ op: 'graphic.add', text: r.svg, duration: 4 })
 }
 
-type Tab = 'media' | 'ai' | 'titles' | 'effects' | 'transitions' | 'looks'
+type Sound = { id: string; about: string; seconds: number; land: number }
+/** Made on this computer, free to use anywhere. */
+function Sounds() {
+  const [list, setList] = useState<Sound[]>([]), [on, setOn] = useState(''), el = useRef<HTMLAudioElement>(null)
+  useEffect(() => { call<Sound[]>('/api/sounds', {}).then(setList).catch(() => {}) }, [])
+  const hear = (id: string) => { const a = el.current!; if (on === id) { a.pause(); setOn(''); return } a.src = `${conn.url}/api/sound/${id}?token=${conn.token}`; a.play().then(() => setOn(id)).catch(() => {}) }
+  return <div className="libscroll"><h4>Sound effects</h4><p className="note">Press play to hear one. Add puts it where the playhead is: a hit starts there, a whoosh is loudest there, a riser ends there.</p>
+    <audio ref={el} onEnded={() => setOn('')} />
+    <ul className="sounds">{list.map((s) => <li key={s.id}><button aria-label={`${on === s.id ? 'Stop' : 'Play'} ${s.id}`} onClick={() => hear(s.id)}>{on === s.id ? <Square /> : <Play />}</button><span><b>{s.id[0].toUpperCase() + s.id.slice(1)}</b><small>{s.about}</small></span><button className="add" onClick={() => smart('sound', { kind: s.id, at: clock.t }).then((r) => r && set({ sel: [(r as { id: string }).id] }))}>Add</button></li>)}</ul></div>
+}
+
+type Tab = 'media' | 'ai' | 'titles' | 'sounds' | 'effects' | 'transitions' | 'looks'
 export function Left() {
   const [tab, setTab] = useState<Tab>('media')
   const graphics = useS((s) => s.graphics)
@@ -173,7 +184,7 @@ export function Left() {
   return (
     <aside className="panel left">
       <nav className="rail" role="tablist" aria-orientation="vertical">
-        <T k="media" icon={<Film />} name="Media" /><T k="ai" icon={<Sparkles />} name="AI" /><T k="titles" icon={<Type />} name="Titles" /><T k="effects" icon={<Wand2 />} name="Effects" /><T k="transitions" icon={<Blend />} name="Transitions" /><T k="looks" icon={<Palette />} name="Looks" />
+        <T k="media" icon={<Film />} name="Media" /><T k="ai" icon={<Sparkles />} name="AI" /><T k="titles" icon={<Type />} name="Titles" /><T k="sounds" icon={<Volume2 />} name="Sounds" /><T k="effects" icon={<Wand2 />} name="Effects" /><T k="transitions" icon={<Blend />} name="Transitions" /><T k="looks" icon={<Palette />} name="Looks" />
       </nav>
       <div className="lib">
         {tab === 'media' && <Bin />}
@@ -187,6 +198,7 @@ export function Left() {
               const op: Op = { op: 'text.add', text: t.text, set: t.set, duration: 4 }
               return <button key={t.name} className="tile" title="Click to add at the playhead, or drag to the timeline" onPointerDown={(e) => dragIn(e, { op, name: t.name, kind: 'video', duration: 4 }, () => addAtHead(op))}><i className="tprev"><span style={t.css}>{t.text.split('\n')[0]}</span></i>{t.name}</button>
             })}</div></div></>}
+        {tab === 'sounds' && <Sounds />}
         {tab === 'effects' && <><Describe hint="Describe an effect" wrap={(t) => `Create this effect using the effects, keyframes, blend modes and masks available: ${t}. Check a few frames.`} />
           <ClipTiles note="Drag onto a clip, or select clips and click." items={FX.map(([k, n, f]) => ({ key: k, name: n, prev: <i className={'lprev fx-' + k} style={{ filter: f }} />, run: (ids) => addEffect(ids, k) }))} /></>}
         {tab === 'transitions' && <ClipTiles note="Drag onto the clip that should come in this way, or select clips and click." items={TRANS.map(([k, n]) => ({ key: k, name: n, prev: <i className={'xprev x-' + k}><b /><b /></i>, run: (ids) => applyTrans(ids, k) }))} />}

@@ -300,9 +300,28 @@ function GraphicPanel({ c }: { c: Clip }) {
   </Section>
 }
 
+const CURVES: [string, string][] = [['', 'Even'], ['hit', 'Slow in the middle'], ['speed-up', 'Speeds up'], ['slow-down', 'Slows down'], ['pulse', 'Pulse'], ['edges', 'Whip at the ends']]
+/** The speed curve: drag a point up for faster, down for slower. */
+function Curve({ c, ids }: { c: Clip; ids: string[] }) {
+  const n = 9, from = (r?: number[]) => Array.from({ length: n }, (_, i) => { if (!r || r.length < 2) return 1; const x = (i / (n - 1)) * (r.length - 1), j = Math.min(Math.floor(x), r.length - 2); return r[j] + (r[j + 1] - r[j]) * (x - j) })
+  const [pts, setPts] = useState(() => from(c.ramp)), [drag, setDrag] = useState(-1), box = useRef<SVGSVGElement>(null)
+  const key = JSON.stringify(c.ramp ?? [])
+  useEffect(() => setPts(from(c.ramp)), [key])
+  const W = 240, H = 84, y = (v: number) => H / 2 - (Math.log2(v) / 3.2) * (H / 2 - 6), mean = pts.reduce((a, b) => a + b) / n
+  const line = pts.map((v, i) => `${i ? 'L' : 'M'}${(i / (n - 1)) * W},${y(v)}`).join('')
+  const move = (e: React.PointerEvent) => { if (drag < 0) return; const b = box.current!.getBoundingClientRect(), v = Math.pow(2, ((H / 2 - ((e.clientY - b.top) / b.height) * H) / (H / 2 - 6)) * 3.2); setPts(pts.map((p, i) => (i === drag ? Math.max(0.12, Math.min(9, v)) : p))) }
+  const drop = () => { if (drag < 0) return; setDrag(-1); edit([{ op: 'clip.ramp', ids, curve: pts.map((v) => +v.toFixed(3)) }], 'Speed curve') }
+  return <div className="curve">
+    <label className="pick"><span>Speed curve</span><select value={c.ramp?.length ? 'own' : ''} onChange={(e) => edit([{ op: 'clip.ramp', ids, kind: e.target.value || 'none' }])}>{CURVES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}{!!c.ramp?.length && <option value="own" hidden>Custom</option>}</select></label>
+    {!!c.ramp?.length && <><svg ref={box} viewBox={`0 0 ${W} ${H}`} onPointerMove={move} onPointerUp={drop} onPointerCancel={() => { setDrag(-1); setPts(from(c.ramp)) }}>
+      <line x1="0" x2={W} y1={y(mean)} y2={y(mean)} /><path d={line} />
+      {pts.map((v, i) => <circle key={i} cx={Math.max(5, Math.min(W - 5, (i / (n - 1)) * W))} cy={y(v)} r={drag === i ? 7 : 5} onPointerDown={(e) => { box.current!.setPointerCapture(e.pointerId); setDrag(i) }}><title>{((v / mean) * c.speed).toFixed(2)}x</title></circle>)}
+    </svg><p className="note">{drag >= 0 ? `${((pts[drag] / mean) * c.speed).toFixed(2)}x here` : 'Up is faster, down is slower. The clip keeps its length.'}</p></>}
+  </div>
+}
 function Speed({ clips }: { clips: Clip[] }) {
   const v = clips[0].speed
-  return <label className="pick"><span>Speed</span><select value={v} onChange={(e) => edit([{ op: 'clip.speed', ids: clips.map((c) => c.id), value: +e.target.value, ripple: true }])}>{[...new Set([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 8, v])].sort((a, b) => a - b).map((s) => <option key={s} value={s}>{s}x</option>)}</select></label>
+  return <><label className="pick"><span>Speed</span><select value={v} onChange={(e) => edit([{ op: 'clip.speed', ids: clips.map((c) => c.id), value: +e.target.value, ripple: true }])}>{[...new Set([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 8, v])].sort((a, b) => a - b).map((s) => <option key={s} value={s}>{+s.toFixed(2)}x</option>)}</select></label>{!clips[0].reverse && <Curve c={clips[0]} ids={clips.map((c) => c.id)} />}</>
 }
 
 export const SHAPES: [string, number, number][] = [['Wide 16:9', 1920, 1080], ['Tall 9:16', 1080, 1920], ['Square 1:1', 1080, 1080], ['Portrait 4:5', 1080, 1350], ['Wide 4K', 3840, 2160]]

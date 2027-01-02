@@ -341,7 +341,7 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 	}
 
 	k := &chain{g: g}
-	still, opaque := false, true
+	still, opaque, ramped := false, true, false
 	switch {
 	case c.Kind == "text":
 		still, opaque = true, false
@@ -397,6 +397,13 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 			k.src = fmt.Sprintf("%d:v:0", g.input("-ss", seekTo(math.Min(lo, last)), "-t", fmt.Sprintf("%.6f", dur*c.Speed+0.25), "-i", "file:"+l.m.Path))
 			k.add(retime(c.Speed), "fps="+rate+":start_time=0", fmt.Sprintf("trim=end_frame=%d", max(1, n)), "reverse", fmt.Sprintf("setpts=N/(%s)/TB", rate))
 		default:
+			if len(c.Ramp) > 1 {
+				src, to := c.Source(local), c.Source(local+dur)
+				k.src = fmt.Sprintf("%d:v:0", g.input("-ss", seekTo(math.Min(src, last)), "-t", fmt.Sprintf("%.6f", to-src+0.25), "-i", "file:"+l.m.Path))
+				ramped = true // several moments for each frame, averaged below, so rushing footage streaks as it would in a camera
+				k.add(ramp(c, local, dur), fmt.Sprintf("fps=%s*%d:start_time=0", rate, shutter))
+				break
+			}
 			src := c.In + local*c.Speed
 			k.src = fmt.Sprintf("%d:v:0", g.input("-ss", seekTo(math.Min(src, last)), "-t", fmt.Sprintf("%.6f", dur*c.Speed+0.25), "-i", "file:"+l.m.Path))
 			k.add(retime(c.Speed), "fps="+rate+":start_time=0")
@@ -420,6 +427,9 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 		if sw != w || sh != h {
 			k.add(fmt.Sprintf("crop=%d:%d", w, h))
 		}
+	}
+	if ramped {
+		k.add(fmt.Sprintf("tmix=frames=%d", shutter), "fps="+rate+":start_time=0")
 	}
 	// From here on t is the clip's own time. Stills are looped as late as possible,
 	// so steps that never change run on one frame only.
@@ -854,6 +864,35 @@ func (m motion) extent(c *project.Clip, fps, from, dur, base, W, H, fw, w, h flo
 const early = 0.002
 
 func seekTo(t float64) string { return fmt.Sprintf("%.6f", math.Max(0, t-early)) }
+
+// shutter is how many moments make up one frame of a clip with a speed curve.
+const shutter = 4
+
+// ramp moves footage that starts at the clip's time local to when it should be
+// seen. It is the curve turned round, in short straight steps.
+func ramp(c *project.Clip, local, dur float64) string {
+	from := c.Source(local)
+	n := min(90, max(4, int(dur*20)))
+	at := func(i int) (src, t float64) {
+		t = (dur + 0.1) * float64(i) / float64(n)
+		return c.Source(local+t) - from, t
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "setpts='st(0,PTS*TB-%g);(", early)
+	for i := range n {
+		a, t := at(i)
+		z, u := at(i + 1)
+		line := fmt.Sprintf("%.5f+(ld(0)-%.5f)*%.6f", t, a, (u-t)/math.Max(1e-6, z-a))
+		if i < n-1 {
+			fmt.Fprintf(&b, "if(lt(ld(0),%.5f),%s,", z, line)
+		} else {
+			b.WriteString(line + strings.Repeat(")", n-1))
+		}
+	}
+	b.WriteString(")/TB'")
+	return b.String()
+}
+
 func retime(speed float64) string {
 	return fmt.Sprintf("setpts=(PTS-%g/TB)/%g", early, speed)
 }
@@ -1130,19 +1169,34 @@ func audio(p *project.Project, a, b float64) ([]string, error) {
 				return nil, fmt.Errorf("%s is missing: %s", l.m.Name, l.m.Path)
 			}
 			local := ls - c.Start
-			src := c.In + local*c.Speed
+			src := c.Source(local)
 			if c.Reverse {
 				src = math.Max(0, c.In+(c.Duration-local-(le-ls))*c.Speed)
 			}
 			if src >= l.m.Duration {
 				continue
 			}
-			i := g.input("-ss", fmt.Sprintf("%.6f", src), "-t", fmt.Sprintf("%.6f", (le-ls)*c.Speed+0.05), "-vn", "-i", "file:"+l.m.Path)
+			i := g.input("-ss", fmt.Sprintf("%.6f", src), "-t", fmt.Sprintf("%.6f", c.Source(local+le-ls)-c.Source(local)+0.05), "-vn", "-i", "file:"+l.m.Path)
 			f := []string{"aresample=48000:async=1:first_pts=0", "aformat=sample_fmts=fltp:channel_layouts=stereo"}
 			if c.Reverse {
 				f = append(f, fmt.Sprintf("atrim=duration=%.6f", (le-ls)*c.Speed), "areverse", "asetpts=N/SR/TB")
 			}
 			s := c.Speed
+			if len(c.Ramp) > 1 { // three stages, since one cannot go below half speed
+				third := func(t float64) float64 { return math.Cbrt(math.Min(100, math.Max(0.126, c.RateAt(local+t)))) }
+				var cmd []string
+				for t := 0.04; t < le-ls; t += 0.04 { // told at the footage's own times, which is what the first stage sees
+					v := third(t + 0.02)
+					cmd = append(cmd, fmt.Sprintf("%.4f atempo@a%d tempo %.4f, atempo@b%d tempo %.4f, atempo@c%d tempo %.4f", c.Source(local+t)-c.Source(local), i, v, i, v, i, v))
+				}
+				if len(cmd) > 0 {
+					f = append(f, "asetnsamples=n=256", "asendcmd=c='"+strings.Join(cmd, ";")+"'")
+				}
+				for _, n := range []string{"a", "b", "c"} {
+					f = append(f, fmt.Sprintf("atempo@%s%d=%.4f", n, i, third(0)))
+				}
+				s = 1
+			}
 			for s > 2 {
 				f = append(f, "atempo=2")
 				s /= 2
@@ -1207,7 +1261,7 @@ func audio(p *project.Project, a, b float64) ([]string, error) {
 	if len(labs) > 1 {
 		mix = fmt.Sprintf("amix=inputs=%d:normalize=0:dropout_transition=0:duration=longest,", len(labs))
 	}
-	g.filt = append(g.filt, fmt.Sprintf("%s%sapad=whole_dur=%.6f,atrim=duration=%.6f,alimiter=limit=0.97:level=0[aout]", strings.Join(labs, ""), mix, b-a, b-a)) // open-ended apad can spin forever after amix
+	g.filt = append(g.filt, fmt.Sprintf("%s%sapad=whole_dur=%.6f,atrim=duration=%.6f,alimiter=limit=0.84:level=0[aout]", strings.Join(labs, ""), mix, b-a, b-a)) // open-ended apad can spin forever after amix
 	return append(g.args, "-filter_complex", strings.Join(g.filt, ";")), nil
 }
 

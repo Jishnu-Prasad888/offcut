@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -710,7 +711,8 @@ func clipLine(p *project.Project, c *project.Clip) string {
 			s = append(s, fmt.Sprintf(f, a...))
 		}
 	}
-	add(c.Speed != 1, "speed=%g", c.Speed)
+	add(math.Abs(c.Speed-1) > 1e-6, "speed=%.3g", c.Speed)
+	add(len(c.Ramp) > 1, "speed-curve=%.3g", c.Ramp)
 	add(c.Transition.Type != "none", "enters:%s %gs", c.Transition.Type, c.Transition.Duration)
 	add(c.Muted, "muted")
 	add(c.Group != "", "group=%s", c.Group)

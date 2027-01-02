@@ -331,7 +331,7 @@ func segment(ctx context.Context, p *project.Project, out size, a, b float64, pr
 	tail = append(tail, "-threads", fmt.Sprint(max(2, runtime.NumCPU()/max(1, min(4, runtime.NumCPU()/3)))))
 
 	h := sha1.New()
-	fmt.Fprintln(h, "seg2", scene.Plain(strings.Join(g, "\x00")), tail)
+	fmt.Fprintln(h, "seg3", scene.Plain(strings.Join(g, "\x00")), tail)
 	for _, l := range layers(p, a, b) {
 		if l.m != nil {
 			fmt.Fprintln(h, media.Key(l.m.Path))
@@ -351,11 +351,12 @@ func segment(ctx context.Context, p *project.Project, out size, a, b float64, pr
 	args = append(args, g...)
 	args = append(args, tail...)
 	args = append(args, "-f", ext, tmp)
-	if err := media.Progress(ctx, args, b-a, on); err != nil {
+	err = media.Progress(ctx, args, b-a, on)
+	if e := scene.Trouble(args); e != nil && ctx.Err() == nil {
+		err = e // ffmpeg is content with a scene that stops halfway, and would hold its last picture
+	}
+	if err != nil {
 		os.Remove(tmp)
-		if e := scene.Trouble(args); e != nil && ctx.Err() == nil {
-			err = e
-		}
 		return "", false, fmt.Errorf("between %.2fs and %.2fs: %w", a, b, err)
 	}
 	return file, false, os.Rename(tmp, file)

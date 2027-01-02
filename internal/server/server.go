@@ -4,6 +4,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -30,6 +31,7 @@ import (
 	"offcut/internal/project"
 	"offcut/internal/render"
 	"offcut/internal/scene"
+	"offcut/internal/sfx"
 	"offcut/internal/tools"
 )
 
@@ -367,6 +369,16 @@ func (v *Server) routes() http.Handler {
 			return s.Store.Undo("you")
 		})
 	})
+	post(mux, "/api/sounds", func(ctx context.Context, in struct{}) (any, error) { return sfx.All, nil })
+	mux.HandleFunc("GET /api/sound/{id}", func(w http.ResponseWriter, r *http.Request) {
+		x := sfx.Find(r.PathValue("id"))
+		if x == nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(x.Make(0, 1)))
+	})
 	post(mux, "/api/smart", func(ctx context.Context, in struct {
 		What, ID, Ref, Kind, Lang string
 		At                        float64
@@ -399,6 +411,9 @@ func (v *Server) routes() http.Handler {
 				})
 				say(1, true)
 				return nil, err
+			case "sound":
+				id, err := s.Sound(ctx, you, in.Kind, in.At, 0, nil)
+				return map[string]string{"id": id}, err
 			case "captions":
 				say := func(f float64, done bool) {
 					v.Emit("process", map[string]any{"id": "", "kind": "captions", "progress": f, "done": done})

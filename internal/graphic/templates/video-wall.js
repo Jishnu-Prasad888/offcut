@@ -1,5 +1,5 @@
 // The camera flies through a wall of your clips and lands on one
-// {{title|ONE DAY}} {{hero|media:}} {{clip2|media:}} {{clip3|media:}} {{clip4|media:}} {{clip5|media:}} {{clip6|media:}} {{back|#07080c}} {{curve|0.5|0..1}}
+// {{title|ONE DAY}} {{hero|media:}} {{clip2|media:small}} {{clip3|media:small}} {{clip4|media:small}} {{clip5|media:small}} {{clip6|media:small}} {{back|#07080c}} {{curve|0.5|0..1}}
 finish({ blur: 6, bloom: 0.15, bloomFrom: 0.9, grain: 0.18, vignette: 0.5 })
 const s = stage({ studio: false, fov: 42 })
 s.scene.fog = new THREE.Fog(v.back, s.far * 0.9, s.far * 3.2)
