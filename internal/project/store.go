@@ -141,10 +141,18 @@ func Open(dir string) (*Store, error) {
 }
 
 // Save writes the project file in one step, so a crash never leaves half a file.
-func (s *Store) Save() error {
+func (s *Store) Save() error { return s.save(false) }
+
+// A save that was only planned is dropped once the project is closed: by then
+// the files may belong to somebody who opened it again.
+func (s *Store) save(planned bool) error {
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
 	s.mu.Lock()
+	if planned && s.closed {
+		s.mu.Unlock()
+		return nil
+	}
 	q, rev, hist := s.p.Clone(), s.rev, s.past()
 	s.mu.Unlock()
 	for _, m := range q.Media {
@@ -175,7 +183,7 @@ func (s *Store) Save() error {
 	}
 	retry := err != nil && !s.closed
 	if retry {
-		s.timer = time.AfterFunc(5*time.Second, func() { _ = s.Save() })
+		s.timer = time.AfterFunc(5*time.Second, func() { _ = s.save(true) })
 	}
 	tell := s.OnSave
 	s.mu.Unlock()
@@ -277,6 +285,9 @@ func (s *Store) SaveError() error { s.mu.Lock(); defer s.mu.Unlock(); return s.s
 func (s *Store) Close() error {
 	s.mu.Lock()
 	s.closed = true
+	if s.timer != nil {
+		s.timer.Stop()
+	}
 	dirty := s.savedRev != s.rev
 	s.mu.Unlock()
 	if dirty {
@@ -399,7 +410,7 @@ func (s *Store) commit(q *Project) {
 		s.timer.Stop()
 	}
 	if !s.closed {
-		s.timer = time.AfterFunc(400*time.Millisecond, func() { _ = s.Save() })
+		s.timer = time.AfterFunc(400*time.Millisecond, func() { _ = s.save(true) })
 	}
 }
 
