@@ -15,7 +15,7 @@ import (
 //go:embed all:frontend/dist
 var dist embed.FS
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 func ui() fs.FS { f, _ := fs.Sub(dist, "frontend/dist"); return f }
 

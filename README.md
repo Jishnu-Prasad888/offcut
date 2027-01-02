@@ -6,11 +6,17 @@ happen. Keep editing meanwhile. If you do not like what it did, one button takes
 
 Everything also works by hand, without an AI helper or an account. Built with Go, React, ffmpeg and Wails 3.
 
+<p align="center">
+  <a href="https://github.com/Jishnu-Prasad888/offcut/releases/download/v0.4.0/offcut-launch.mp4"><img src="docs/launch.webp" width="300" alt="The Offcut launch film: metal letters cut apart, the editor in 3D, and eight kinds of video it can make"></a>
+  <br>
+  <a href="https://github.com/Jishnu-Prasad888/offcut/releases/download/v0.4.0/offcut-launch.mp4"><b>Watch it with sound</b></a> (24 seconds, 30 MB). No camera and no stock clips: every shot is an Offcut scene.
+</p>
+
 ![Offcut with a first cut made by Claude](docs/editor.png)
 
 ## Status
 
-Offcut is young, and there are no downloads yet: for now you build it yourself.
+Offcut is young. There are [downloads for 64-bit Linux](https://github.com/Jishnu-Prasad888/offcut/releases/latest); for anything else you build it yourself.
 
 | | Browser version | App window |
 |---|---|---|
@@ -19,13 +25,19 @@ Offcut is young, and there are no downloads yet: for now you build it yourself.
 
 ## Get it running
 
-**Browser version.** The easiest one: a single program that opens the editor in your browser and needs no system
+**Download (64-bit Linux).** From the [latest release](https://github.com/Jishnu-Prasad888/offcut/releases/latest), `offcut-linux-x64-browser` opens the editor in your browser and
+needs no system packages. `offcut-linux-x64-app` has its own window, and needs the GTK and WebKit packages below.
+
+    chmod +x offcut-linux-x64-browser
+    ./offcut-linux-x64-browser
+
+**Build the browser version.** The easiest one to build: a single program that opens the editor in your browser and needs no system
 packages. With Go 1.26 and Node 22 or newer:
 
     make headless
     ./offcut
 
-**App window (Linux).** Needs GTK and WebKit first. Ubuntu or Debian:
+**Build the app window (Linux).** Needs GTK and WebKit first. Ubuntu or Debian:
 
     sudo apt install ffmpeg libgtk-4-dev libwebkitgtk-6.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
 
@@ -124,7 +136,7 @@ app they edit the project in the current folder, so everything from import to ex
     offcut export -o trip.mp4
 
 `offcut guide` has every command. `offcut serve trip` gives the full editor in a browser. `offcut undo`
-needs the app or `serve` running, because history is kept in memory.
+takes back the last edit.
 
 `offcut captions auto` writes captions for what is said. `offcut transcribe` prints it with times. Both use the captions download,
 or your own Whisper: `whisper`, or `whisper-cli` with `OFFCUT_WHISPER_MODEL` pointing at a model file.
@@ -141,7 +153,7 @@ or your own Whisper: `whisper`, or `whisper-cli` with `OFFCUT_WHISPER_MODEL` poi
 - Heard only in the export, not the preview: volume above 100%, tone, left and right, noise, loudness and voice clean-up.
 - Backwards clips stutter and are silent in the preview. The export is smooth.
 - In the Linux app window, blend modes and adjustment layers show exactly when paused; while playing they may look plain.
-- Speed is constant per clip; there are no speed ramps. Masks do not follow moving subjects by themselves.
+- Masks do not follow moving subjects by themselves.
 - Effects, green screen and LUTs apply to footage, images and colour clips. Titles and graphics take shadow and shake.
 - Plain titles do not wrap and cannot show emoji. HDR footage is not tone mapped.
 
