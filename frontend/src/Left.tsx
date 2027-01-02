@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, Blend, FileCode2, FileVideo, Film, FolderPlus, Image as Img, Layers, Music, Palette, Search, Sparkles, Trash2, Type, Wand2 } from 'lucide-react'
 import { clock } from './clock'
-import { agentName, ask, attempt, call, conn, edit, findClip, findMedia, importPaths, length, mediaUrl, set, setUpTool, short, smart, toast, useS } from './store'
+import { agentName, ask, attempt, call, conn, edit, findClip, findMedia, importPaths, length, mediaUrl, preparing, about as aboutPrep, set, setUpTool, short, smart, toast, useS } from './store'
 import { fill as fillSVG } from './graphic'
 import { dragIn } from './Timeline'
 import { choose } from './Picker'
@@ -182,14 +182,15 @@ function Bin() {
     </div>
     <div className="bin">
       {list.map((m) => {
-        const a = assets[m.id], s = a?.strip
+        const a = assets[m.id], s = a?.strip, prep = preparing(a)
         return (
           <div key={m.id} className="media" tabIndex={0} title={`${m.name}\nDrag to the timeline, or double-click to choose a part`} onDoubleClick={() => m.kind !== 'audio' ? set({ source: m.id }) : edit([op(m)])} onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); set({ source: m.id }) } }}
             onPointerDown={(e) => { if (!(e.target as HTMLElement).closest('button')) dragIn(e, { op: op(m), name: m.name, kind: m.kind === 'audio' ? 'audio' : 'video', duration: m.kind === 'image' ? 5 : m.duration }) }}>
             <div className="thumb" style={s ? { backgroundImage: `url("${mediaUrl(m.id, 'strip')}")`, backgroundSize: m.kind === 'image' ? 'contain' : `${s.cols * 100}% auto`, backgroundPosition: m.kind === 'image' ? 'center' : `${((Math.min(2, s.count - 1) % s.cols) / Math.max(1, s.cols - 1)) * 100}% 0`, aspectRatio: '16/9' } : undefined}>
               {!s && (m.kind === 'audio' ? <Music /> : m.kind === 'image' ? <Img /> : <FileVideo />)}
               {m.kind !== 'image' && <span>{short(m.duration)}</span>}
-              {a && !a.proxy && !a.missing && !a.error && m.kind === 'video' && <progress value={a.progress} max={1} title="Preparing a quick preview copy" />}
+              {prep && <small className={`prepping${prep.bad ? ' bad' : ''}`} title={aboutPrep(prep)}>{prep.short}</small>}
+              {prep?.value !== undefined && <progress value={prep.value} max={1} aria-label={`Getting ${m.name} ready`} />}
             </div>
             <div className="mname">{m.name}</div>
             {a?.missing && <em>File is missing</em>}

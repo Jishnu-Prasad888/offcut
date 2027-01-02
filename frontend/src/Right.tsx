@@ -3,7 +3,7 @@ import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Trash2, P
 import { clock, onTick, seek } from './clock'
 import { at, EASES, keyed, putKey } from './anim'
 import { fields } from './graphic'
-import { agentName, ask, attempt, call, clearLive, edit, eff, findClip, findMedia, set, setLive, saveSettings, smart, toast, undoTask, useS } from './store'
+import { agentName, ask, attempt, call, clearLive, edit, eff, findClip, findMedia, set, setLive, saveSettings, smart, soundOf, toast, undoTask, useS } from './store'
 import { addEffect, applyLook, applyTrans, FX, LOOKS, TRANS } from './Left'
 import { stopTask } from './Timeline'
 import { choose } from './Picker'
@@ -125,6 +125,7 @@ function Inspector() {
   const texts = clips.filter((k) => k.text)
   const moving = clips.every((k) => k.kind === 'media' && findMedia(p, k.mediaId)?.kind !== 'image')
   const sound = clips.every((k) => { const x = findMedia(p, k.mediaId); return x && (x.kind === 'audio' || x.hasAudio) })
+  const split = clips.map((k) => soundOf(p, k)).filter((k) => !!k).map((k) => k.id)
   return (
     <div className="scroll" key={sel.join()}>
       <div className="what"><b>{clips.length > 1 ? `${clips.length} clips` : c.name}</b>{clips.length === 1 && <span>{c.duration.toFixed(2)}s{m?.width ? `, ${m.width} by ${m.height}` : ''}</span>}</div>
@@ -183,7 +184,8 @@ function Inspector() {
           <Check clips={clips} path="mask.invert" label="Hide the inside instead" /></>}
         <Pick clips={clips} path="blend" label="Blend" opts={[['normal', 'Normal'], ['multiply', 'Multiply, darker'], ['screen', 'Screen, lighter'], ['overlay', 'Overlay, contrast'], ['add', 'Add, glow'], ['darken', 'Darken'], ['lighten', 'Lighten'], ['difference', 'Difference']]} />
       </Section>}
-      {sound && <Section title="Sound">
+      {split.length > 0 && <Section title="Sound"><button className="wide" onClick={() => set({ sel: split })}>{split.length > 1 ? 'Select their sound' : 'Select its sound'}</button><p className="note">The sound is a clip of its own, grouped with the picture. Ungroup them to move or cut one alone.</p></Section>}
+      {sound && !split.length && <Section title="Sound">
         <Slider clips={clips} prop="volume" path="volume" label="Volume" min={0} max={2} reset={1} show={pct} />
         {c.volume > 1 && <p className="note">Over 100% is heard in the export, not in this preview.</p>}
         <div className="row"><Check clips={clips} path="muted" label="Mute" /><Check clips={clips} path="denoise" label="Reduce noise" /><Check clips={clips} path="normalize" label="Even out loudness" /><Check clips={clips} path="voice" label="Improve voice" /></div>

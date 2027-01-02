@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Crosshair, Mic, Pause, Play, Repeat, SkipBack, SkipForward, StepBack, StepForward, X } from 'lucide-react'
 import { clock, isPlaying, onPlay, onTick, poke, seek, toggle } from './clock'
-import { clearLive, conn, edit, eff, findClip, findMedia, fmt, get, length, mediaUrl, set, setLive, smart, toast, useS } from './store'
+import { clearLive, conn, edit, eff, findClip, findMedia, fmt, fresh, get, length, mediaUrl, set, setLive, smart, toast, useS } from './store'
 import { at, keyed, putKey } from './anim'
 import { needsGL, Painter } from './gl'
 import { fill as fillSVG } from './graphic'
@@ -546,7 +546,7 @@ function SourceMonitor({ id }: { id: string }) {
     if (m.kind !== 'image') { op.in = io[0]; op.out = io[1] }
     if (mode === 'here') { op.at = clock.t; op.mode = 'insert' }
     const r = await edit([op])
-    if (r) set({ source: null, sel: r[0] })
+    if (r) set({ source: null, sel: fresh(r[0]) })
   }
   const drag = (which: 'in' | 'out' | 'head') => (e: React.PointerEvent) => {
     e.preventDefault(); e.stopPropagation()

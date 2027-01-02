@@ -6,9 +6,9 @@ import '@fontsource/hanken-grotesk/500.css'
 import '@fontsource/hanken-grotesk/700.css'
 import './style.css'
 import { clock, seek, toggle } from './clock'
-import { attempt, call, connect, conn, dismiss, edit, flipTheme, get, length, saveSettings, set, undo, useS } from './store'
+import { attempt, call, connect, conn, dismiss, edit, findClip, flipTheme, fresh, get, length, saveSettings, set, undo, useS } from './store'
 import { FontFaces, Monitor } from './Monitor'
-import { removeSel, splitHere, Timeline } from './Timeline'
+import { group, removeSel, splitHere, Timeline } from './Timeline'
 import { Left } from './Left'
 import { Right } from './Right'
 import { ExportDialog, KeysDialog, SettingsDialog } from './Dialogs'
@@ -25,7 +25,7 @@ function keys(e: KeyboardEvent) {
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), f = 1 / p.fps
   const run: Record<string, () => void> = mod ? {
     z: () => undo(e.shiftKey), y: () => undo(true), a: () => set({ sel: p.tracks.flatMap((t) => t.clips.map((c) => c.id)), range: null, askOff: '' }),
-    d: () => s.sel.length && edit([{ op: 'clip.duplicate', ids: s.sel }]).then((r) => r && set({ sel: r[0] })), e: () => set({ dialog: 'export' }),
+    d: () => s.sel.length && edit([{ op: 'clip.duplicate', ids: s.sel }]).then((r) => r && set({ sel: fresh(r[0], findClip(p, s.sel[0])?.track.kind) })), g: () => group(!e.shiftKey), e: () => set({ dialog: 'export' }),
   } : {
     ' ': () => toggle(), s: splitHere, delete: () => removeSel(e.shiftKey), backspace: () => removeSel(e.shiftKey),
     arrowleft: () => seek(clock.t - (e.shiftKey ? 1 : f)), arrowright: () => seek(clock.t + (e.shiftKey ? 1 : f)), home: () => seek(0), end: () => seek(length(p)),

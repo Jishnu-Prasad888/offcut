@@ -682,6 +682,7 @@ func clipLine(p *project.Project, c *project.Clip) string {
 	add(c.Speed != 1, "speed=%g", c.Speed)
 	add(c.Transition.Type != "none", "enters:%s %gs", c.Transition.Type, c.Transition.Duration)
 	add(c.Muted, "muted")
+	add(c.Group != "", "group=%s", c.Group)
 	add(c.Volume != 1, "volume=%g", c.Volume)
 	add(c.Denoise, "denoise")
 	add(c.Normalize, "normalize")

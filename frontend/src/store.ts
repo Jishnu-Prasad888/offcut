@@ -181,3 +181,26 @@ export const fmt = (t: number, fps = 30) => {
   return `${s >= 3600 ? Math.floor(s / 3600) + ':' : ''}${p(Math.floor(s / 60) % 60)}:${p(s % 60)}:${p(f % r)}`
 }
 export const short = (t: number) => (t < 60 ? `${t.toFixed(1)}s` : `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`)
+/** What the app is still doing to a file, in a few words, or undefined once it is ready. */
+export function preparing(a?: Assets): { text: string; short: string; value?: number; bad?: boolean } | undefined {
+  if (!a || a.missing) return
+  const pc = `${Math.floor(a.progress * 100)}%`
+  if (a.copying === 'running') return { text: `Getting ready ${pc}`, short: pc, value: a.progress }
+  if (a.copying === 'waiting') return { text: 'Waiting for another file', short: 'Waiting' }
+  if (a.drawing) return { text: 'Making the pictures', short: 'Pictures' }
+  if (a.listening) return { text: 'Reading the sound', short: 'Sound' }
+  if (a.error && !a.proxy) return /no space left/i.test(a.error) ? { text: 'No preview copy: the disk is full', short: 'Disk full', bad: true } : { text: 'Could not make a preview copy', short: 'No preview copy', bad: true }
+}
+export const about = (p: { text: string; bad?: boolean }) => `${p.text}. ${p.bad ? 'You can still edit it, but playing may be slow or blank. To try again, close and open the project.' : 'Offcut is making a quick copy to preview. You can already cut and move it.'}`
+/** The given clips and everything grouped with them. */
+export function withGroup(p: Project, ids: string[]) {
+  const all = p.tracks.flatMap((t) => t.clips), gs = new Set(all.filter((c) => c.group && ids.includes(c.id)).map((c) => c.group))
+  return [...ids, ...all.filter((c) => c.group && gs.has(c.group) && !ids.includes(c.id)).map((c) => c.id)]
+}
+/** The clip that plays the sound of a picture whose sound is on its own track. */
+export const soundOf = (p: Project, c: Clip) => c.group && c.muted ? p.tracks.filter((t) => t.kind === 'audio').flatMap((t) => t.clips).find((k) => k.group === c.group && k.start === c.start) : undefined
+/** Of clips just made, the ones to select: one of each group, on the same kind of track as before. */
+export function fresh(ids: string[], kind: 'video' | 'audio' = 'video') {
+  const seen = new Set<string>(), hits = ids.map((id) => findClip(get().project!, id)).filter((x) => !!x)
+  return hits.sort((a, b) => +(b.track.kind === kind) - +(a.track.kind === kind)).filter((h) => !h.clip.group || !seen.has(h.clip.group) && seen.add(h.clip.group)).map((h) => h.clip.id)
+}

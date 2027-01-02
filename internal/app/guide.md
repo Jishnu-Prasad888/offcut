@@ -50,6 +50,7 @@ If captions or `transcribe` say they need a download, tell the user to press "Se
     offcut speed <ids...> 1.5 [--ripple]
     offcut transition <ids...> <type> [seconds]              how a clip enters
     offcut duplicate <ids...> | detach <ids...> | gaps
+    offcut group <ids...> | ungroup <ids...>
     offcut freeze <id> --at t [--for 2]                       hold a frame, pushing the rest along
     offcut remove-silence <clip> [--db -35] [--min 0.5] [--pad 0.1]
     offcut captions auto [--lang en]                         writes what is said, replacing old captions
@@ -62,6 +63,12 @@ If captions or `transcribe` say they need a download, tell the user to press "Se
 When a spot is taken, `add`, `text`, `move` and `trim` refuse. Add `--insert` to push
 later clips along, `--overwrite` to replace, or `--free` to use another track.
 `--ripple` closes or opens the gap on that track.
+
+Video with sound becomes two clips: the picture (muted) on a video track and its sound on an audio track, with the
+same `group=`. Name either one to move, trim, split, speed up, duplicate or delete both. Other settings belong to one clip:
+sound settings (volume, muted, denoise, normalize, voice, bass, treble, pan) given to the picture go to its sound, but fades do not,
+so set fadeIn and fadeOut on both. For sound that starts before or after its picture, `ungroup` first, trim, then `group` again.
+`add <media> --track A1` takes only the sound, and muted=true only the picture. Music goes on a free audio track by itself.
 
 ## Graphics: titles and animation as SVG
     offcut graphics                                           templates and their fields
@@ -108,7 +115,7 @@ Punch-in on a word: `key c1 scale 2=1:hold 2.03=1.15`. Vertical version: `projec
 Cinematic: adjust with color.contrast 1.1, color.saturation 0.9, and effect grain 0.15 on the footage.
 
 ## Settings for set, add, text, graphic and adjust
-    volume 0..4   muted   fadeIn, fadeOut (seconds, picture and sound)   denoise   normalize
+    volume 0..4   muted   fadeIn, fadeOut (seconds)   denoise   normalize
     x, y          offset from centre as a fraction of the frame: x=0.25 is right, y=0.35 is low
     scale 1       rotation (degrees)   opacity 0..1   fit contain|cover|stretch   flipH
     motion        none|zoom-in|zoom-out|pan-left|pan-right
@@ -139,7 +146,7 @@ themselves: keep lines under about 25 characters at size 110 on a wide frame, 14
 Ops: clip.add{media,in,out,at,track,mode} text.add{text,at,duration,track,set}
 color.add clip.set{id|ids,set} clip.move{id|ids,at|delta,track,mode,ripple}
 clip.trim{id,from,to,in,out,duration,ripple} clip.split{id|all,at} clip.delete{ids,ripple}
-clip.speed{id,value,ripple} clip.duplicate clip.detach range.delete{from,to}|{ranges:[[a,b]]}
+clip.speed{id,value,ripple} clip.duplicate clip.detach clip.group{ids} clip.ungroup{ids} range.delete{from,to}|{ranges:[[a,b]]}
 transition.set{ids,kind,duration} gaps.close track.add{kind} track.set{id,set} marker.add{at,text}
 project.set{set} effect.add{ids,kind,set} keys.set{id,kind,keys:[{t,v,ease}]} graphic.add{text|kind,values,at,duration,set}
 graphic.set{id,text,values} adjust.add clip.freeze{id,at,duration}. mode is insert, overwrite or free.

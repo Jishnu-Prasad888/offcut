@@ -14,7 +14,7 @@ export type Clip = {
   volume: number; muted: boolean; denoise: boolean; normalize: boolean; fadeIn: number; fadeOut: number
   fit: 'contain' | 'cover' | 'stretch'; x: number; y: number; scale: number; rotation: number; opacity: number; flipH: boolean; motion: string
   reverse: boolean; freeze: boolean; blend: string; crop: Crop; mask: Mask; key: ChromaKey; effects: Effect[]; keys: Record<string, Key[]>; lut: string; graphic?: Graphic
-  bass: number; treble: number; pan: number; voice: boolean
+  bass: number; treble: number; pan: number; voice: boolean; group?: string
   color: Color; fill?: string; text?: Text; transition: { type: string; duration: number }
 }
 export type Track = { id: string; kind: 'video' | 'audio'; name: string; muted: boolean; hidden: boolean; locked: boolean; clips: Clip[] }
@@ -23,7 +23,7 @@ export type Project = { name: string; width: number; height: number; fps: number
 export type Entry = { id: number; actor: { name: string; task?: string }; label: string; undone: boolean; rev: number; clips?: string[] }
 export type Update = { rev: number; project: Project; history: Entry[] | null }
 export type Strip = { interval: number; count: number; cols: number; w: number; h: number }
-export type Assets = { media: string; missing: boolean; proxy: boolean; progress: number; strip?: Strip; peaks: boolean; error?: string; key: string }
+export type Assets = { media: string; missing: boolean; proxy: boolean; progress: number; strip?: Strip; peaks: boolean; error?: string; key: string; drawing: boolean; listening: boolean; copying: '' | 'waiting' | 'running' }
 export type Region = { X: number; Y: number; W: number; H: number }
 export type Scope = { clips?: string[]; from?: number; to?: number; at?: number; region?: Region }
 export type Task = { id: string; agent: string; prompt: string; scope: Scope; status: 'running' | 'done' | 'failed' | 'stopped'; now: string; log: { kind: 'you' | 'say' | 'do' | 'error'; text: string }[]; resume?: string; created: string }

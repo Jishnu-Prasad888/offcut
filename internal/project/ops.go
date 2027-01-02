@@ -53,6 +53,15 @@ func errf(f string, a ...any) error { return fmt.Errorf(f, a...) }
 
 // run applies one op to p in place and returns the ids it created plus a short label.
 func (p *Project) run(o *Op) (created []string, label string, err error) {
+	p.tied = tied{pushed: map[string]float64{}, loose: map[string]bool{}, halves: map[string]string{}}
+	if created, label, err = p.apply(o); err == nil {
+		p.settle()
+		p.alone()
+	}
+	return
+}
+
+func (p *Project) apply(o *Op) (created []string, label string, err error) {
 	for _, f := range []*float64{o.At, o.From, o.To, o.In, o.Out, o.Duration, o.Delta, o.Value} {
 		if f != nil && (math.IsNaN(*f) || math.IsInf(*f, 0) || math.Abs(*f) > 1e6) {
 			return nil, "", errf("%s: a time or value is out of range", o.Op)
@@ -174,9 +183,9 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 			if err != nil {
 				return nil, "", err
 			}
-			for _, k := range []string{"id", "kind", "mediaId", "start", "duration", "in", "speed", "freeze", "keys", "effects", "graphic"} {
+			for _, k := range []string{"id", "kind", "mediaId", "start", "duration", "in", "speed", "freeze", "keys", "effects", "graphic", "group"} {
 				if _, bad := o.Set[k]; bad {
-					hint := map[string]string{"start": "use move", "duration": "use trim", "in": "use trim", "speed": "use speed", "keys": "use key", "effects": "use effect", "graphic": "use graphic", "freeze": "use freeze"}[k]
+					hint := map[string]string{"start": "use move", "duration": "use trim", "in": "use trim", "speed": "use speed", "keys": "use key", "effects": "use effect", "graphic": "use graphic", "freeze": "use freeze", "group": "use group and ungroup"}[k]
 					return nil, "", errf("%s cannot be set directly; %s", k, hint)
 				}
 			}
@@ -185,11 +194,34 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 					return nil, "", err
 				}
 			}
+			was, set := c.Clone(), o.Set
+			if s := p.soundOf(c); s != c { // the sound is a clip of its own
+				own := map[string]any{}
+				set = map[string]any{}
+				for k, v := range o.Set {
+					if slices.Contains(soundKeys, k) {
+						own[k] = v
+					} else {
+						set[k] = v
+					}
+				}
+				if len(own) > 0 {
+					if _, _, err := p.editable(s.ID); err != nil {
+						return nil, "", err
+					}
+					if err := patchClip(s, own); err != nil {
+						return nil, "", err
+					}
+				}
+			}
 			if v, ok := o.Set["reverse"].(bool); ok && v && (c.Kind != "media" || p.FindMedia(c.MediaID).Kind == "image") {
 				return nil, "", errf("%s has nothing to play backwards", id)
 			}
-			if err := patchClip(c, o.Set); err != nil {
+			if err := patchClip(c, set); err != nil {
 				return nil, "", err
+			}
+			if c.Reverse != was.Reverse {
+				p.follow(c, was, nil)
 			}
 		}
 		ks := []string{}
@@ -243,7 +275,7 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 			return nil, "", errf("%.2f is not inside %s", at, o.ID)
 		}
 		k := c.Clone()
-		k.ID, k.Freeze, k.Muted, k.Reverse = p.id("c"), true, true, false
+		k.ID, k.Freeze, k.Muted, k.Reverse, k.Group = p.id("c"), true, true, false, ""
 		k.In = c.In + (at-c.Start)*c.Speed
 		if c.Reverse {
 			k.In = math.Max(0, c.In+(c.End()-at)*c.Speed-p.Frame())
@@ -254,8 +286,11 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 			k.Keys[prop] = []Key{{T: 0, V: v, Ease: "linear"}}
 		}
 		if at > c.Start+eps {
-			r := p.splitAt(t, c, at)
-			created = append(created, r.ID)
+			for _, x := range append([]placed{{t, c}}, p.mates(c)...) {
+				if x.c.Start < at-eps && x.c.End() > at+eps {
+					created = append(created, p.splitAt(x.t, x.c, at).ID)
+				}
+			}
 		}
 		t.shift(at, k.Duration, "", p)
 		k.Start = at
@@ -283,17 +318,18 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 			return nil, "", errf("speed must be between 0.1 and 10")
 		}
 		for _, id := range o.ids() {
-			t, c, err := p.editable(id)
+			t, c, err := p.lead(id)
 			if err != nil {
 				return nil, "", err
 			}
 			if c.Kind != "media" || c.Freeze || p.FindMedia(c.MediaID).Kind == "image" {
 				return nil, "", errf("%s has no speed to change", id)
 			}
-			old := c.End()
-			c.scaleKeys(c.Speed / *o.Value)
+			old, was := c.End(), c.Clone()
+			c.scaleKeys(was.Speed / *o.Value)
 			c.Duration = math.Max(p.Frame(), p.Snap(c.Duration*c.Speed / *o.Value))
 			c.Speed = *o.Value
+			p.follow(c, was, func(k *Clip) { k.scaleKeys(was.Speed / *o.Value) })
 			d := c.End() - old
 			if o.Ripple || d > 0 {
 				if d > 0 && !o.Ripple { // only push when something is in the way
@@ -305,6 +341,7 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 				}
 				t.shift(old, d, c.ID, p)
 			}
+			p.settle() // the next one may be a partner of a clip that was pushed
 		}
 		return nil, fmt.Sprintf("Speed %gx", *o.Value), nil
 
@@ -319,7 +356,7 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 			return nil, "", errf("split needs a time")
 		}
 		at := p.Snap(*o.At)
-		ids := o.ids()
+		ids := p.whole(o.ids())
 		for _, t := range p.Tracks {
 			for _, c := range slices.Clone(t.Clips) {
 				if (slices.Contains(ids, c.ID) || (o.All && !t.Locked)) && c.Start < at-eps && c.End() > at+eps {
@@ -340,26 +377,42 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 		if len(ids) == 0 {
 			return nil, "", errf("delete needs clip ids")
 		}
+		done := map[string]bool{}
 		for _, id := range ids {
-			t, c, err := p.editable(id)
+			if done[id] {
+				continue
+			}
+			t, c, err := p.lead(id)
 			if err != nil {
 				return nil, "", err
 			}
-			t.Clips = slices.DeleteFunc(t.Clips, func(k *Clip) bool { return k == c })
+			for _, x := range append(p.mates(c), placed{t, c}) {
+				x.t.Clips = slices.DeleteFunc(x.t.Clips, func(k *Clip) bool { return k == x.c })
+				done[x.c.ID] = true
+			}
 			if o.Ripple {
 				t.shift(c.End(), -c.Duration, "", p)
 			}
+			p.settle()
 		}
 		return nil, fmt.Sprintf("Delete %s", plural(len(ids), "clip")), nil
 
 	case "clip.duplicate":
+		done := map[string]bool{}
 		for _, id := range o.ids() {
-			t, c, err := p.editable(id)
+			if done[id] {
+				continue
+			}
+			t, c, err := p.lead(id)
 			if err != nil {
 				return nil, "", err
 			}
+			mates := p.mates(c)
 			k := c.Clone()
 			k.ID = p.id("c")
+			if done[c.ID] = true; k.Group != "" {
+				k.Group = "g" + k.ID
+			}
 			at := c.End()
 			if o.At != nil {
 				at = *o.At
@@ -368,10 +421,24 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 			if mode == "" {
 				mode = "insert"
 			}
+			from := c.Start
 			if err := p.place(k, t.ID, at, mode, nil); err != nil {
 				return nil, "", err
 			}
 			created = append(created, k.ID)
+			by := k.Start - from
+			for i, x := range mates { // copied before clips that were pushed along take their sound with them
+				done[x.c.ID] = true
+				mates[i].c = x.c.Clone()
+			}
+			p.settle()
+			for _, x := range mates {
+				x.c.ID, x.c.Group = p.id("c"), k.Group
+				if err := p.place(x.c, x.t.ID, x.c.Start+by, "free", nil); err != nil {
+					return nil, "", err
+				}
+				created = append(created, x.c.ID)
+			}
 		}
 		return created, "Duplicate", nil
 
@@ -385,16 +452,45 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 			if m == nil || m.Kind != "video" || !m.HasAudio || c.Muted {
 				return nil, "", errf("%s has no sound to detach", id)
 			}
-			k := defaultClip("media")
-			k.ID, k.MediaID, k.Name, k.In, k.Duration, k.Speed = p.id("c"), c.MediaID, c.Name, c.In, c.Duration, c.Speed
-			k.Volume, k.FadeIn, k.FadeOut, k.Denoise, k.Normalize = c.Volume, c.FadeIn, c.FadeOut, c.Denoise, c.Normalize
-			if err := p.place(k, "A1", c.Start, "free", nil); err != nil {
+			k := p.liftSound(c)
+			if err := p.placeSound(k); err != nil {
 				return nil, "", err
 			}
-			c.Muted = true
 			created = append(created, k.ID)
 		}
 		return created, "Detach audio", nil
+
+	case "clip.group":
+		ids := p.whole(o.ids())
+		if len(ids) < 2 {
+			return nil, "", errf("a group needs at least two clips")
+		}
+		g := p.id("g")
+		for _, id := range ids {
+			_, c, err := p.editable(id)
+			if err != nil {
+				return nil, "", err
+			}
+			c.Group = g
+		}
+		return nil, "Group", nil
+
+	case "clip.ungroup":
+		n := 0
+		for _, id := range o.ids() {
+			_, c, err := p.editable(id)
+			if err != nil {
+				return nil, "", err
+			}
+			for _, x := range p.members(c.Group) {
+				x.c.Group = ""
+				n++
+			}
+		}
+		if n == 0 {
+			return nil, "", errf("not part of a group")
+		}
+		return nil, "Ungroup", nil
 
 	case "range.delete": // cut time out of the edit
 		rs := o.Ranges
@@ -418,6 +514,9 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 			p.cutRange(a, b, o.Tracks, !strings.EqualFold(o.Mode, "leave-gap"))
 			total += b - a
 		}
+		if len(o.Tracks) > 0 { // only these tracks were meant
+			p.tied.pushed = map[string]float64{}
+		}
 		return nil, fmt.Sprintf("Cut %.2fs", total), nil
 
 	case "gaps.close":
@@ -427,7 +526,9 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 			}
 			at := 0.0
 			for _, c := range t.Clips {
+				was := c.Start
 				c.Start = p.Snap(at)
+				p.push(c.ID, c.Start-was)
 				at = c.End()
 			}
 		}
@@ -446,10 +547,12 @@ func (p *Project) run(o *Op) (created []string, label string, err error) {
 			if err != nil {
 				return nil, "", err
 			}
-			if o.Kind == "none" {
-				c.Transition = Transition{Type: "none"}
-			} else {
+			c.Transition = Transition{Type: "none"}
+			if o.Kind != "none" {
 				c.Transition = Transition{Type: o.Kind, Duration: p.Snap(d)}
+			}
+			if s := p.soundOf(c); s != c { // the sound crosses over with the picture
+				s.Transition = c.Transition
 			}
 		}
 		return nil, "Transition " + o.Kind, nil
@@ -607,11 +710,15 @@ func (p *Project) addMedia(o *Op) ([]string, string, error) {
 	if err := patchClip(c, o.Set); err != nil {
 		return nil, "", err
 	}
-	tr := o.Track
+	tr, mode := o.Track, o.Mode
+	music := tr == "" && m.Kind == "audio" // may share the track with the sound of videos
 	if tr == "" {
 		tr = "V1"
 		if m.Kind == "audio" {
 			tr = "A1"
+			if mode == "" {
+				mode = "free"
+			}
 		}
 		if p.FindTrack(tr) == nil {
 			for _, t := range p.Tracks {
@@ -624,12 +731,23 @@ func (p *Project) addMedia(o *Op) ([]string, string, error) {
 	at := 0.0
 	if o.At != nil {
 		at = *o.At
-	} else if t := p.FindTrack(tr); t != nil && len(t.Clips) > 0 {
-		at = t.Clips[len(t.Clips)-1].End()
+	} else if t := p.FindTrack(tr); t != nil {
+		for _, k := range t.Clips {
+			if !music || k.Group == "" {
+				at = k.End()
+			}
+		}
 	}
 	c.ID = p.id("c")
-	if err := p.place(c, tr, at, o.Mode, nil); err != nil {
+	if err := p.place(c, tr, at, mode, nil); err != nil {
 		return nil, "", err
+	}
+	if t, _ := p.FindClip(c.ID); t.Kind == "video" && m.Kind == "video" && m.HasAudio && !c.Muted {
+		p.settle() // clips that were pushed along make room for the sound first
+		k := p.liftSound(c)
+		k.Group = "g" + c.ID
+		c.Group = k.Group
+		return []string{c.ID, k.ID}, "Add " + m.Name, p.placeSound(k)
 	}
 	return []string{c.ID}, "Add " + m.Name, nil
 }
@@ -691,7 +809,7 @@ func (p *Project) place(c *Clip, track string, at float64, mode string, except m
 				t.shift(c.Start, push, "", p)
 			}
 		case "overwrite":
-			p.clear(t, c.Start, c.End(), except)
+			p.replace(t, c.Start, c.End(), except)
 		case "free":
 			t = p.freeTrack(t, c.Start, c.End(), except)
 		default:
@@ -766,7 +884,9 @@ func (p *Project) addTrack(kind string) *Track {
 func (t *Track) shift(from, delta float64, except string, p *Project) {
 	for _, k := range t.Clips {
 		if k.ID != except && k.Start >= from-eps {
+			was := k.Start
 			k.Start = p.Snap(math.Max(0, k.Start+delta))
+			p.push(k.ID, k.Start-was)
 		}
 	}
 }
@@ -775,6 +895,7 @@ func (t *Track) shift(from, delta float64, except string, p *Project) {
 func (p *Project) splitAt(t *Track, c *Clip, at float64) *Clip {
 	k := c.Clone()
 	k.ID = p.id("c")
+	k.Group = p.halfGroup(c, at, k.ID)
 	left := at - c.Start
 	k.Start, k.Duration = at, p.Snap(c.End()-at)
 	if c.Reverse && !c.Freeze {
@@ -809,6 +930,27 @@ func (p *Project) clear(t *Track, a, b float64, except map[string]bool) {
 	}
 }
 
+// replace clears a stretch of a track, along with the sound of the pictures there.
+func (p *Project) replace(t *Track, a, b float64, except map[string]bool) {
+	if t.Kind == "video" {
+		for _, c := range slices.Clone(t.Clips) {
+			if except[c.ID] || c.End() <= a+eps || c.Start >= b-eps {
+				continue
+			}
+			for _, x := range p.mates(c) {
+				if x.t.Kind == "audio" && !except[x.c.ID] {
+					others := map[string]bool{}
+					for _, k := range x.t.Clips {
+						others[k.ID] = k != x.c
+					}
+					p.clear(x.t, a, b, others)
+				}
+			}
+		}
+	}
+	p.clear(t, a, b, except)
+}
+
 func (p *Project) cutRange(a, b float64, tracks []string, ripple bool) {
 	for _, t := range p.Tracks {
 		if t.Locked || (len(tracks) > 0 && !slices.ContainsFunc(tracks, func(s string) bool { return strings.EqualFold(s, t.ID) })) {
@@ -838,28 +980,25 @@ func (p *Project) move(o *Op) error {
 	if len(ids) == 0 {
 		return errf("move needs clip ids")
 	}
-	type item struct {
-		t *Track
-		c *Clip
-	}
-	var items []item
-	set := map[string]bool{}
+	type item = placed
+	var items, sounds []item // sounds go where the picture of their group goes
 	lo := math.Inf(1)
-	for _, id := range ids {
+	for _, id := range p.whole(ids) {
 		t, c, err := p.editable(id)
 		if err != nil {
 			return err
 		}
-		if set[id] {
-			continue
+		if t.Kind == "audio" && slices.ContainsFunc(p.mates(c), func(x placed) bool { return x.t.Kind == "video" }) {
+			sounds = append(sounds, item{t, c})
+		} else {
+			items = append(items, item{t, c})
 		}
-		set[id] = true
-		items = append(items, item{t, c})
 		lo = math.Min(lo, c.Start)
 	}
+	ft, fc := p.FindClip(ids[0])
 	delta := 0.0
 	if o.At != nil {
-		delta = *o.At - items[0].c.Start
+		delta = *o.At - fc.Start
 	} else if o.Delta != nil {
 		delta = *o.Delta
 	}
@@ -873,20 +1012,27 @@ func (p *Project) move(o *Op) error {
 		if dst == nil {
 			return errf("no track %q", o.Track)
 		}
-		step = slices.Index(p.Tracks, dst) - slices.Index(p.Tracks, items[0].t)
+		step = slices.Index(p.Tracks, dst) - slices.Index(p.Tracks, ft)
+	}
+	n := len(items) + len(sounds)
+	goes := func(it item) *Track {
+		j := slices.Index(p.Tracks, it.t) + step
+		if j < 0 || j >= len(p.Tracks) || n > 1 && (p.Tracks[j].Kind != it.t.Kind || it.t.Kind != ft.Kind) {
+			return it.t
+		}
+		return p.Tracks[j]
 	}
 	slices.SortFunc(items, func(a, b item) int { return int(math.Copysign(1, a.c.Start-b.c.Start)) })
 	dsts := make([]*Track, len(items))
 	for i, it := range items {
-		j := slices.Index(p.Tracks, it.t) + step
-		if j < 0 || j >= len(p.Tracks) || (step != 0 && p.Tracks[j].Kind != it.t.Kind && len(items) > 1) {
-			dsts[i] = it.t
-		} else {
-			dsts[i] = p.Tracks[j]
-		}
+		dsts[i] = goes(it)
+	}
+	was := map[*Clip]float64{}
+	for _, it := range items {
+		was[it.c] = it.c.Start
 	}
 	// lift everything first, then put it down
-	for _, it := range items {
+	for _, it := range slices.Concat(items, sounds) {
 		it.t.Clips = slices.DeleteFunc(it.t.Clips, func(k *Clip) bool { return k == it.c })
 	}
 	if o.Ripple {
@@ -901,9 +1047,21 @@ func (p *Project) move(o *Op) error {
 			}
 		}
 	}
-	placed := map[string]bool{}
+	p.settle()
 	for i, it := range items {
-		if err := p.place(it.c, dsts[i].ID, it.c.Start+delta, o.Mode, placed); err != nil {
+		if err := p.place(it.c, dsts[i].ID, it.c.Start+delta, o.Mode, nil); err != nil {
+			return err
+		}
+		p.settle()
+	}
+	for _, s := range sounds {
+		by, far := delta, math.Inf(1)
+		for _, it := range items { // the nearest picture of the group
+			if d := math.Abs(was[it.c] - s.c.Start); it.c.Group == s.c.Group && d < far {
+				by, far = it.c.Start-was[it.c], d
+			}
+		}
+		if err := p.place(s.c, goes(s).ID, s.c.Start+by, "free", nil); err != nil {
 			return err
 		}
 	}
@@ -911,10 +1069,12 @@ func (p *Project) move(o *Op) error {
 }
 
 func (p *Project) trim(o *Op) error {
-	t, c, err := p.editable(o.ID)
+	t, c, err := p.lead(o.ID)
 	if err != nil {
 		return err
 	}
+	was, keyed := c.Clone(), 0.0
+	defer func() { p.follow(c, was, func(k *Clip) { k.shiftKeys(keyed) }) }()
 	if len(o.IDs) > 0 {
 		return errf("trim works on one clip at a time")
 	}
@@ -971,7 +1131,8 @@ func (p *Project) trim(o *Op) error {
 		c.In = math.Max(0, m.Duration-in-c.Duration*c.Speed)
 	}
 	if o.From != nil {
-		c.shiftKeys(oldStart - start)
+		keyed = oldStart - start
+		c.shiftKeys(keyed)
 	}
 	if o.Ripple {
 		if start != oldStart { // keep the clip where it was and pull the rest in
@@ -983,7 +1144,7 @@ func (p *Project) trim(o *Op) error {
 	if hit := t.busy(c.Start, c.End(), map[string]bool{c.ID: true}); hit != nil {
 		switch o.Mode {
 		case "overwrite":
-			p.clear(t, c.Start, c.End(), map[string]bool{c.ID: true})
+			p.replace(t, c.Start, c.End(), map[string]bool{c.ID: true})
 		case "clamp":
 			for _, k := range t.Clips {
 				if k == c {
@@ -993,6 +1154,7 @@ func (p *Project) trim(o *Op) error {
 					if timed && !c.Reverse {
 						c.In += (k.End() - c.Start) * c.Speed
 					}
+					keyed += c.Start - k.End()
 					c.shiftKeys(c.Start - k.End())
 					c.Duration = p.Snap(c.End() - k.End())
 					c.Start = k.End()
@@ -1259,6 +1421,9 @@ func (p *Project) keys(o *Op) error {
 	}
 	for _, id := range o.ids() {
 		_, c, err := p.editable(id)
+		if err == nil && o.Kind == "volume" {
+			_, c, err = p.editable(p.soundOf(c).ID)
+		}
 		if err != nil {
 			return err
 		}

@@ -446,7 +446,7 @@ func (r *run) spread(from, to float64, def int) ([]float64, error) {
 
 func (r *run) do(cmd string) error {
 	var known = map[string][]string{
-		"timeline": {}, "clip": {}, "media": {}, "history": {}, "fonts": {}, "guide": {}, "batch": {}, "set": {}, "duplicate": {}, "detach": {}, "track": {}, "marker": {}, "project": {}, "tasks": {}, "import": {},
+		"timeline": {}, "clip": {}, "media": {}, "history": {}, "fonts": {}, "guide": {}, "batch": {}, "set": {}, "duplicate": {}, "detach": {}, "group": {}, "ungroup": {}, "track": {}, "marker": {}, "project": {}, "tasks": {}, "import": {},
 		"frame": {"out-file", "size"}, "sheet": {"from", "to", "count", "at", "out-file"}, "look": {"from", "to", "count", "at", "out-file"},
 		"silences": {"db", "min"}, "scenes": {"threshold"}, "transcribe": {"lang", "model"}, "remove-silence": {"db", "min", "pad"},
 		"add": {"in", "out", "at", "track", "duration", "for", "insert", "overwrite", "free"}, "text": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "color": {"at", "for", "duration", "track", "insert", "overwrite", "free"},
@@ -880,7 +880,7 @@ func (r *run) do(cmd string) error {
 			}
 		}
 		return ap(o)
-	case "duplicate", "detach":
+	case "duplicate", "detach", "group", "ungroup":
 		if err := r.need(1, cmd+" <ids...>"); err != nil {
 			return err
 		}

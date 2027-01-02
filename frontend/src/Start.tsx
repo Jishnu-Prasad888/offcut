@@ -14,7 +14,7 @@ export function inOrder() {
   if (music) {
     const total = pics.reduce((n, m) => n + (m.kind === 'image' ? 5 : m.duration), 0)
     const long = total ? Math.min(total, music.duration) : music.duration
-    ops.push({ op: 'clip.add', media: music.id, track: 'A1', at: 0, in: 0, out: long, ...(total ? { set: { fadeOut: Math.min(1.5, long / 2) } } : {}) })
+    ops.push({ op: 'clip.add', media: music.id, at: 0, in: 0, out: long, mode: 'free', ...(total ? { set: { fadeOut: Math.min(1.5, long / 2) } } : {}) })
   }
   return edit(ops, 'Put everything in order')
 }

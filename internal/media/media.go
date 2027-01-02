@@ -177,6 +177,10 @@ type Assets struct {
 	Peaks    bool    `json:"peaks"`
 	Error    string  `json:"error,omitempty"`
 	Key      string  `json:"key"`
+	// what is still being made, so the clips can say so
+	Drawing   bool   `json:"drawing"`   // the filmstrip
+	Listening bool   `json:"listening"` // the waveform
+	Copying   string `json:"copying"`   // the proxy: "waiting" behind another file, "running", or "" when it is over
 }
 
 type Strip struct {
@@ -264,7 +268,11 @@ func (p *Prep) Add(m *project.Media) {
 		return
 	}
 	key := Key(m.Path)
-	p.state[m.ID] = &Assets{Media: m.ID, Missing: key == "", Key: key}
+	a := &Assets{Media: m.ID, Missing: key == "", Key: key}
+	if key != "" {
+		a.Drawing, a.Listening, a.Copying = m.Kind != "audio", m.HasAudio, "waiting"
+	}
+	p.state[m.ID] = a
 	p.mu.Unlock()
 	p.set(m.ID, func(*Assets) {})
 	if key == "" {
@@ -273,30 +281,47 @@ func (p *Prep) Add(m *project.Media) {
 	m2 := *m
 	dir := filepath.Dir(File(m, "x"))
 	_ = os.MkdirAll(dir, 0o755)
+	// what was made on an earlier day is ready now, not after the files in the queue
+	do := func(q chan func(), file string, f func()) {
+		if exists(filepath.Join(dir, file)) {
+			safely(f)
+		} else {
+			q <- f
+		}
+	}
 	if m.Kind != "audio" {
-		p.quick <- func() {
+		do(p.quick, "strip.jpg", func() {
 			s, err := strip(p.ctx, &m2, dir)
 			p.set(m2.ID, func(a *Assets) {
+				a.Drawing = false
 				if a.Strip = s; err != nil {
 					a.Error = err.Error()
 				}
 			})
-		}
+		})
 	}
 	if m.HasAudio {
-		p.quick <- func() {
+		do(p.quick, "peaks.bin", func() {
 			err := peaks(p.ctx, &m2, filepath.Join(dir, "peaks.bin"))
-			p.set(m2.ID, func(a *Assets) { a.Peaks = err == nil })
-		}
+			p.set(m2.ID, func(a *Assets) { a.Peaks, a.Listening = err == nil, false })
+		})
 	}
-	p.slow <- func() {
+	do(p.slow, proxyName(m.Kind), func() {
+		if !exists(filepath.Join(dir, proxyName(m2.Kind))) {
+			p.set(m2.ID, func(a *Assets) { a.Copying = "running" })
+		}
 		err := proxy(p.ctx, &m2, dir, func(f float64) { p.set(m2.ID, func(a *Assets) { a.Progress = f }) })
 		p.set(m2.ID, func(a *Assets) {
+			a.Copying = ""
 			if a.Proxy = err == nil; err != nil {
 				a.Error = err.Error()
 			}
 		})
-	}
+	})
+}
+
+func proxyName(kind string) string {
+	return map[string]string{"video": "proxy.mp4", "audio": "proxy.m4a", "image": "proxy.png"}[kind]
 }
 
 func even(v float64) int { return max(2, int(math.Round(v/2))*2) }
@@ -379,7 +404,7 @@ func absInt(v int) int {
 // proxy makes a small, seek-friendly copy: a keyframe every few frames means
 // scrubbing never has to decode far.
 func proxy(ctx context.Context, m *project.Media, dir string, on func(float64)) error {
-	name := map[string]string{"video": "proxy.mp4", "audio": "proxy.m4a", "image": "proxy.png"}[m.Kind]
+	name := proxyName(m.Kind)
 	out := filepath.Join(dir, name)
 	if exists(out) {
 		return nil

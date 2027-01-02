@@ -20,6 +20,8 @@ type Project struct {
 	Media   []*Media `json:"media"`
 	Tracks  []*Track `json:"tracks"` // display order: top video layer first, audio last
 	Markers []Marker `json:"markers"`
+
+	tied tied
 }
 
 type Media struct {
@@ -88,10 +90,11 @@ type Clip struct {
 	Keys    map[string][]Key `json:"keys"` // property -> keyframes, in seconds from the clip's start
 	LUT     string           `json:"lut"`  // path of a .cube file
 	Graphic *Graphic         `json:"graphic,omitempty"`
-	Bass    float64          `json:"bass"`   // dB
-	Treble  float64          `json:"treble"` // dB
-	Pan     float64          `json:"pan"`    // -1 left .. 1 right
-	Voice   bool             `json:"voice"`  // clean up and level speech
+	Bass    float64          `json:"bass"`            // dB
+	Treble  float64          `json:"treble"`          // dB
+	Pan     float64          `json:"pan"`             // -1 left .. 1 right
+	Voice   bool             `json:"voice"`           // clean up and level speech
+	Group   string           `json:"group,omitempty"` // clips with the same one move, split and trim together
 }
 
 type Crop struct {

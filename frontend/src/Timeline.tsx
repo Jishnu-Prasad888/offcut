@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { AudioLines, Eye, EyeOff, Flag, Lock, LockOpen, Magnet, MousePointer2, Plus, Scissors, Square, Trash2, Type, Unlink, Volume2, VolumeX, ZoomIn, ZoomOut, SquareDashedMousePointer, FoldHorizontal } from 'lucide-react'
+import { AudioLines, Eye, EyeOff, Flag, Lock, LockOpen, Magnet, MousePointer2, Plus, Scissors, Square, Trash2, Type, Group, Ungroup, Unlink, Volume2, VolumeX, ZoomIn, ZoomOut, SquareDashedMousePointer, FoldHorizontal } from 'lucide-react'
 import { clock, onTick, seek, toggle } from './clock'
-import { agentName, call, attempt, edit, findMedia, fmt, get, length, mediaUrl, set, useS } from './store'
+import { agentName, call, attempt, edit, findMedia, fmt, get, length, mediaUrl, preparing, about, fresh, set, useS, withGroup } from './store'
 import type { Assets, Clip, Media, Op, Project, Task, Track } from './types'
 import { AskBox } from './AskBox'
 import { at as volAt } from './anim'
@@ -33,7 +33,9 @@ export function dragIn(e: React.PointerEvent, item: DragItem, click?: () => void
 
 const strips = new Map<string, HTMLImageElement>(), peaks = new Map<string, Uint8Array | null>()
 const waiting = new Set<() => void>()
-const redraw = () => waiting.forEach((f) => f())
+const redraw = () => { colours.clear(); waiting.forEach((f) => f()) }
+const colours = new Map<string, string>() // asking the page for these at every drawing is slow
+const colour = (el: Element, k: string) => { let v = colours.get(k); if (!v) colours.set(k, v = getComputedStyle(el).getPropertyValue(k)); return v }
 function strip(id: string, a?: Assets) {
   if (!a?.strip) return
   const k = id + a.key
@@ -48,37 +50,49 @@ function peak(id: string, a?: Assets) {
   return peaks.get(k) ?? undefined
 }
 
-type CV = { c: Clip; t: Track; m?: Media; a?: Assets; pps: number; x0: number; x1: number; sel: boolean; task?: Task; hot: boolean; dragging: boolean }
-const ClipView = memo(function ClipView({ c, t, m, a, pps, x0, x1, sel, task, hot, dragging }: CV) {
+// How wide the timeline is: with room after the end, so a zoom on the last clip can hold it still.
+const wide = (len: number, pps: number, view: number) => len * pps + Math.max(20 * pps, view / 2)
+const OVER = 200 // drawn beyond each side of the view, so scrolling does not show gaps
+// How far zooming has moved the view so far. Clips use it to keep the pictures
+// in them still on screen while they grow: only the clip's edges spread out.
+const slid = { by: 0, fit: 0 }
+type CV = { c: Clip; t: Track; m?: Media; a?: Assets; pps: number; x0: number; x1: number; sel: boolean; mate: boolean; task?: Task; hot: boolean; dragging: boolean }
+const ClipView = memo(function ClipView({ c, t, m, a, pps, x0, x1, sel, mate, task, hot, dragging }: CV) {
   const cv = useRef<HTMLCanvasElement>(null)
   const h = heightOf(t) - 2
   const left = c.start * pps, w = Math.max(3, c.duration * pps)
   const vx0 = Math.max(0, x0 - left), vx1 = Math.min(w, x1 - left) // only draw what is on screen
   const cw = Math.max(1, Math.round(vx1 - vx0))
+  const lay = useRef({ pps, by: slid.by, fit: slid.fit, x: 0 }) // x: where a picture starts, from the clip's left edge
   const [, bump] = useState(0)
   useEffect(() => { const f = () => bump((n) => n + 1); waiting.add(f); return () => { waiting.delete(f) } }, [])
   useLayoutEffect(() => {
     const el = cv.current
     if (!el || !m) return
-    const d = window.devicePixelRatio || 1
-    el.width = cw * d; el.height = h * d
-    const g = el.getContext('2d')!
-    g.scale(d, d); g.clearRect(0, 0, cw, h)
+    const d = window.devicePixelRatio || 1, W = Math.round(cw * d), H = Math.round(h * d)
+    if (el.width !== W || el.height !== H) { el.width = W; el.height = H }
+    const g = el.getContext('2d', { willReadFrequently: true })! // drawn by the processor: a graphics card may show it one drawing late
+    g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, cw, h)
     const sound = !!m.hasAudio && !c.muted && !c.freeze
     const ph = t.kind === 'audio' ? 0 : sound ? h - 16 : h
     const im = t.kind === 'video' && ph ? strip(m.id, a) : undefined
     if (im && a?.strip) {
       const s = a.strip, tw = (s.w / s.h) * ph
-      for (let i = Math.floor(vx0 / tw); i * tw < vx1; i++) {
-        const lt = (i * tw + tw / 2) / pps, src = m.kind === 'image' ? 0 : c.freeze ? c.in : c.reverse ? c.in + (c.duration - lt) * c.speed : c.in + lt * c.speed
-        const n = Math.max(0, Math.min(s.count - 1, Math.floor(src / s.interval)))
-        g.drawImage(im, (n % s.cols) * s.w, Math.floor(n / s.cols) * s.h, s.w, s.h, i * tw - vx0, 0, tw, ph)
+      const l = lay.current
+      const g2 = s.interval * Math.pow(2, Math.max(0, Math.floor(Math.log2((tw / pps) * c.speed / s.interval)))) // pictures keep to steps of about one picture's length, so a zoom does not make them all flicker
+      if (l.fit !== slid.fit) l.x = 0
+      else if (l.pps !== pps) l.x = (l.x + slid.by - l.by - c.start * (pps - l.pps)) % tw
+      l.pps = pps; l.by = slid.by; l.fit = slid.fit
+      for (let i = Math.floor((vx0 - l.x) / tw); i * tw + l.x < vx1; i++) {
+        const x = i * tw + l.x, lt = Math.max(0, Math.min(c.duration, (x + tw / 2) / pps)), src = m.kind === 'image' ? 0 : c.freeze ? c.in : c.reverse ? c.in + (c.duration - lt) * c.speed : c.in + lt * c.speed
+        const n = Math.max(0, Math.min(s.count - 1, Math.round(src / g2) * g2 / s.interval | 0))
+        g.drawImage(im, (n % s.cols) * s.w, Math.floor(n / s.cols) * s.h, s.w, s.h, x - vx0, 0, tw, ph)
       }
     }
     const pk = sound ? peak(m.id, a) : undefined
     if (pk) {
       const base = h, full = h - ph - 2
-      g.fillStyle = getComputedStyle(el).getPropertyValue(t.kind === 'audio' ? '--wave' : '--wave-v')
+      g.fillStyle = colour(el, t.kind === 'audio' ? '--wave' : '--wave-v')
       const per = (c.speed / pps) * 50
       for (let x = 0; x < cw; x++) {
         const lt = (x + vx0) / pps
@@ -95,8 +109,12 @@ const ClipView = memo(function ClipView({ c, t, m, a, pps, x0, x1, sel, task, ho
   })
   const td = c.transition.type !== 'none' ? Math.min(c.transition.duration, c.duration) * pps : 0
   const kind = c.kind === 'media' ? (t.kind === 'audio' ? 'audio' : m?.kind ?? 'video') : c.kind
+  const prep = m && preparing(a)
+  const sx = Math.max(0, x0 + OVER - left), sw = Math.min(w, x1 - OVER - left) - sx // the part really in view, so it still shows on a clip hours long
+  const blank = !!a && (t.kind === 'audio' ? a.listening : a.drawing)
   return (
-    <div className={`clip k-${kind}${sel ? ' sel' : ''}${task ? ' working' : ''}${hot ? ' hot' : ''}${dragging ? ' dragging' : ''}`} data-clip={c.id} style={{ transform: `translateX(${left}px)`, width: w, height: h }} title={c.name}>
+    <div className={`clip k-${kind}${sel ? ' sel' : mate ? ' mate' : ''}${task ? ' working' : ''}${hot ? ' hot' : ''}${dragging ? ' dragging' : ''}`} data-clip={c.id} style={{ transform: `translateX(${left}px)`, width: w, height: h }} title={prep ? `${c.name}\n${about(prep)}` : c.name}>
+      {prep && blank && sw > 0 && <i className="wait" style={{ left: sx, width: sw }} />}
       {m && <canvas ref={cv} style={{ left: vx0, width: cw, height: h }} />}
       {Object.keys(c.keys).length > 0 && [...new Set(Object.values(c.keys).flat().map((k) => k.t))].filter((t) => t >= -1e-6 && t <= c.duration + 1e-6 && t * pps > vx0 - 10 && t * pps < vx1 + 10).map((t) => <i key={t} className="kd" style={{ left: t * pps }} />)}
       {c.fill && c.kind === 'color' && <span className="swatch" style={{ background: c.fill }} />}
@@ -105,10 +123,14 @@ const ClipView = memo(function ClipView({ c, t, m, a, pps, x0, x1, sel, task, ho
       {c.fadeIn > 0 && <svg className="fade" width={Math.min(w, c.fadeIn * pps)} height={h} preserveAspectRatio="none" viewBox="0 0 1 1"><path d="M0 0H1L0 1z" /></svg>}
       {c.fadeOut > 0 && <svg className="fade out" width={Math.min(w, c.fadeOut * pps)} height={h} preserveAspectRatio="none" viewBox="0 0 1 1"><path d="M0 0H1V1z" /></svg>}
       {!t.locked && w > 18 && <><b className="edge l" data-edge="l" /><b className="edge r" data-edge="r" /></>}
+      {prep && sw > 0 && <div className={`prep${prep.bad ? ' bad' : ''}`} style={{ left: sx, width: sw }}>
+        {!task && sw > 34 && <span>{sw > 150 ? prep.text : prep.short}</span>}
+        {prep.value !== undefined && <i style={{ transform: `scaleX(${prep.value})` }} />}
+      </div>}
       {task && <span className="chip" style={{ left: Math.max(4, vx0 + 4) }}>{agentName(task.agent)}: {task.now || 'starting'}</span>}
     </div>
   )
-}, (a, b) => (Object.keys(b) as (keyof CV)[]).every((k) => k === 'c' ? a.c === b.c || JSON.stringify(a.c) === JSON.stringify(b.c) : k === 'x0' || k === 'x1' ? a[k] === b[k] || inside(a) && inside(b) : k === 't' ? a.t.kind === b.t.kind && a.t.locked === b.t.locked : a[k] === b[k]))
+}, (a, b) => (Object.keys(b) as (keyof CV)[]).every((k) => k === 'c' ? a.c === b.c || JSON.stringify(a.c) === JSON.stringify(b.c) : k === 'x0' || k === 'x1' ? a[k] === b[k] || inside(a) && inside(b) && !preparing(b.a) : k === 't' ? a.t.kind === b.t.kind && a.t.locked === b.t.locked : a[k] === b[k]))
 const inside = (v: CV) => v.c.start * v.pps >= v.x0 && (v.c.start + v.c.duration) * v.pps <= v.x1
 
 export function Timeline() {
@@ -133,7 +155,7 @@ export function Timeline() {
     return () => clearTimeout(t)
   }, [p])
   const len = length(p)
-  const total = Math.max(view.w, (len + 20) * pps)
+  const total = wide(len, pps, view.w)
 
   const tops = useMemo(() => {
     let y = RULER + 4
@@ -144,34 +166,79 @@ export function Timeline() {
   const measure = useCallback(() => { const e = box.current; if (e) setView({ x: e.scrollLeft, y: e.scrollTop, w: e.clientWidth, h: e.clientHeight }) }, [])
   useLayoutEffect(() => { measure(); const o = new ResizeObserver(measure); o.observe(box.current!); return () => o.disconnect() }, [measure])
 
-  // playhead, and keeping it in view while playing
+  // playhead, and keeping it in view while playing, unless a zoom at the mouse has just left it behind
+  const away = useRef(false)
+  const want = useRef<number | null>(null) // where the view will be once the last zoom is drawn; a fast wheel sends several before that
+  const exact = useRef(0) // the same place before the browser rounds it, so that many small zooms do not add up to a drift
   useEffect(() => onTick((t, playing) => {
     const e = box.current
     if (!e || !head.current) return
     const x = t * get().pps
     head.current.style.transform = `translateX(${x}px)`
-    if (playing && (x > e.scrollLeft + e.clientWidth - 60 || x < e.scrollLeft)) e.scrollLeft = x - 80
+    const out = x > e.scrollLeft + e.clientWidth - 60 || x < e.scrollLeft
+    if (want.current !== null) return // a zoom is about to move the view
+    if (!playing || !out) away.current = false
+    else if (!away.current) e.scrollLeft = x - 80
   }), [pps])
 
-  const run = useRef(0)
-  const zoom = useCallback((f: number, cx?: number) => {
-    const e = box.current!, old = get().pps
-    const n = Math.max(2, Math.min(600, old * f))
-    const at = cx ?? Math.max(0, Math.min(e.clientWidth, clock.t * old - e.scrollLeft))
-    const t = (e.scrollLeft + at) / old
+  const run = useRef(0), body = useRef<HTMLDivElement>(null)
+  const hit = useRef<{ t: number; head: number } | null>(null) // the last place clicked, until the playhead moves
+  const hold = useRef<{ at: number; t: number; left: number } | null>(null)
+  const togo = useRef(1) // how much of the zoom from keys and buttons is still to be drawn
+  const mouse = useRef<number | null>(null) // where the mouse is across the page, while it is over the timeline
+  const zoom = useCallback((f: number, cx?: number) => { // around the mouse; else the last place clicked; else the playhead; else the middle
+    const e = box.current!, old = get().pps, left = want.current ?? (Math.abs(exact.current - e.scrollLeft) < 1 ? exact.current : e.scrollLeft)
+    // out until the whole edit takes up about a third of the view
+    const n = Math.max(Math.min(2, e.clientWidth / 3 / Math.max(1, length(get().project))), Math.min(600, old * f))
+    const ph = clock.t * old - left, seen = (x: number) => x >= 0 && x <= e.clientWidth
+    const s = hit.current, sx = s && s.head === clock.t ? s.t * old - left : -1
+    const at = cx ?? (seen(sx) ? sx : seen(ph) ? ph : e.clientWidth / 2)
+    away.current = cx !== undefined
+    if (n === old) return
+    // the moment under the mouse is kept until the mouse or the view moves: near the
+    // widest view there is no room to scroll, and working it out again would lose the place
+    const h = hold.current, t = h && h.at === at && (want.current !== null || h.left === e.scrollLeft) ? h.t : (left + at) / old
+    hold.current = { at, t, left: -1 }
+    want.current = Math.max(0, Math.min(wide(length(get().project), n, e.clientWidth) - e.clientWidth, t * n - at))
+    slid.by += want.current - left
     set({ pps: n })
-    requestAnimationFrame(() => { e.scrollLeft = t * n - at; measure() })
-  }, [measure])
+  }, [])
+  useLayoutEffect(() => { // in the same drawing as the new size, so nothing is ever seen out of place
+    if (want.current === null) return
+    box.current!.scrollLeft = exact.current = want.current
+    if (hold.current) hold.current.left = box.current!.scrollLeft
+    want.current = null
+    measure()
+  }, [pps, measure])
   useEffect(() => {
-    const e = box.current!
-    const wheel = (ev: WheelEvent) => {
-      if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); zoom(Math.exp(-ev.deltaY * 0.004), ev.clientX - e.getBoundingClientRect().left) }
-      else if (ev.shiftKey && !ev.deltaX) { ev.preventDefault(); e.scrollLeft += ev.deltaY }
+    const e = box.current!, all = body.current!
+    const across = (x: number) => Math.max(0, x - e.getBoundingClientRect().left - e.clientLeft)
+    const ease = (d: number, cx?: number) => { // spread over a few drawings, so a click of the wheel glides and does not jump
+      cancelAnimationFrame(run.current)
+      togo.current *= d
+      const go = () => {
+        const f = Math.abs(Math.log(togo.current)) < 0.004 ? togo.current : Math.pow(togo.current, 0.3), was = get().pps
+        togo.current /= f
+        zoom(f, cx)
+        if (get().pps === was) togo.current = 1 // as far as it goes
+        if (togo.current !== 1) run.current = requestAnimationFrame(go)
+      }
+      run.current = requestAnimationFrame(go)
     }
-    e.addEventListener('wheel', wheel, { passive: false })
-    const z = (ev: Event) => { const d = (ev as CustomEvent).detail; if (d === 0) { const n = Math.max(2, Math.min(600, (e.clientWidth - 40) / Math.max(1, length(get().project)))); set({ pps: n }); e.scrollLeft = 0; measure() } else { cancelAnimationFrame(run.current); const f = Math.pow(d, 1 / 9); let n = 9; const go = () => { zoom(f); if (--n) run.current = requestAnimationFrame(go) }; go() } }
+    let last = -1e9
+    const wheel = (ev: WheelEvent) => { // over the track names too
+      const by = (ev.deltaY || ev.deltaX) * [1, 33, e.clientWidth][ev.deltaMode] // some systems turn Shift and wheel sideways themselves
+      const glide = ev.timeStamp - last < 120 // a touchpad keeps sending after the fingers lift; that must not move the view
+      if (ev.ctrlKey || ev.metaKey || glide) last = ev.timeStamp
+      if (glide && !ev.ctrlKey && !ev.metaKey) return ev.preventDefault()
+      if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); ease(Math.exp(-Math.max(-150, Math.min(150, by)) * 0.003), across(ev.clientX)) }
+      else if (ev.shiftKey) { ev.preventDefault(); e.scrollLeft += by }
+      else if (!e.contains(ev.target as Node) && !(ev.target as HTMLElement).closest('.askspot')) e.scrollTop += by
+    }
+    all.addEventListener('wheel', wheel, { passive: false })
+    const z = (ev: Event) => { const d = (ev as CustomEvent).detail; if (d === 0) { cancelAnimationFrame(run.current); togo.current = 1; slid.fit++; const n = Math.max(0.005, Math.min(600, (e.clientWidth - 40) / Math.max(1, length(get().project)))); set({ pps: n }); e.scrollLeft = 0; measure() } else ease(d, mouse.current === null ? undefined : across(mouse.current)) }
     window.addEventListener('tl-zoom', z)
-    return () => { e.removeEventListener('wheel', wheel); window.removeEventListener('tl-zoom', z) }
+    return () => { all.removeEventListener('wheel', wheel); window.removeEventListener('tl-zoom', z) }
   }, [zoom, measure])
   const first = useRef('')
   const dir = useS((s) => s.dir)
@@ -180,9 +247,9 @@ export function Timeline() {
   useLayoutEffect(() => {
     const el = ruler.current!, d = window.devicePixelRatio || 1
     el.width = view.w * d; el.height = RULER * d
-    const g = el.getContext('2d')!
+    const g = el.getContext('2d', { willReadFrequently: true })!
     g.scale(d, d); g.clearRect(0, 0, view.w, RULER)
-    const step = [1 / p.fps, 5 / p.fps, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => s * pps >= 74) ?? 1200
+    const step = [1 / p.fps, 5 / p.fps, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14400].find((s) => s * pps >= 74) ?? 36000
     const css = getComputedStyle(document.documentElement)
     g.font = '11px "Hanken Grotesk", sans-serif'
     for (let i = Math.floor(view.x / pps / step); i * step * pps < view.x + view.w; i++) {
@@ -195,7 +262,7 @@ export function Timeline() {
 
   const pos = (cx: number, cy: number) => {
     const r = box.current!.getBoundingClientRect()
-    const x = cx - r.left + box.current!.scrollLeft, y = cy - r.top + box.current!.scrollTop
+    const x = cx - r.left - box.current!.clientLeft + box.current!.scrollLeft, y = cy - r.top + box.current!.scrollTop
     let i = tops.findIndex((t, j) => y >= t - GAP && y < t + heightOf(p.tracks[j]) + GAP)
     if (i < 0) i = y < tops[0] ? 0 : p.tracks.length - 1
     return { x, y, t: x / get().pps, track: p.tracks[i], i }
@@ -284,9 +351,12 @@ export function Timeline() {
       const pts = points([c.id]), f = 1 / p.fps
       // unused source before and after, on the timeline; backwards clips have them swapped
       const a = c.in / c.speed, b = m ? (m.duration - c.in) / c.speed - c.duration : 0, head = c.reverse ? b : a, tail = c.reverse ? a : b
-      const others = t.clips.filter((k) => k !== c)
+      const pairs = withGroup(p, [c.id]).slice(1).flatMap((id) => p.tracks.flatMap((x) => (x.locked ? [] : x.clips.filter((k) => k.id === id).map((k) => ({ k, t: x }))))).filter(({ k }) => k.start === c.start && k.duration === c.duration && k.speed === c.speed) // trimmed along with it
+      const others = [t, ...(t.kind === 'audio' ? pairs.filter((x) => x.t.kind === 'video').map((x) => x.t) : [])].flatMap((x) => x.clips.filter((k) => k !== c && !pairs.some((y) => y.k === k)))
+      const along = () => { for (const x of pairs) g[x.k.id] = { ...g[c.id], track: x.t.id } }
       const lo = Math.max(0, ...others.filter((k) => k.start < c.start).map((k) => k.start + k.duration))
       const hi = Math.min(Infinity, ...others.filter((k) => k.start > c.start).map((k) => k.start))
+      let to: number | undefined
       return track((ev) => {
         let d = (ev.clientX - x0) / pps
         moved ||= Math.abs(ev.clientX - x0) > 2
@@ -307,16 +377,16 @@ export function Timeline() {
           g = { [c.id]: { start: c.start, duration: en - c.start, in: c.in, track: t.id } }
           d = en
         }
-        ;(g as any).to = d
+        along()
+        to = d
         setGhost(g)
       }, async () => {
-        const to = (g as any).to
         if (to !== undefined) await edit([side === 'l' && ripple && timed && !c.reverse ? { op: 'clip.trim', id: c.id, in: g[c.id].in, ripple } : { op: 'clip.trim', id: c.id, [side === 'l' ? 'from' : 'to']: to, ripple, mode: 'clamp' }])
         setGhost({})
       })
     }
 
-    const ids = get().sel.includes(c.id) ? get().sel : [c.id]
+    const ids = withGroup(p, get().sel.includes(c.id) ? get().sel : [c.id])
     const items = p.tracks.flatMap((tt, i) => tt.clips.filter((k) => ids.includes(k.id) && !tt.locked).map((k) => ({ k, i })))
     const pts = points(ids)
     const mine = p.tracks.indexOf(t)
@@ -331,18 +401,19 @@ export function Timeline() {
       const over2 = pos(ev.clientX, ev.clientY)
       const m = findMedia(p, c.mediaId)
       const ok = (tr: Track) => !tr.locked && (tr.kind === t.kind || (m?.kind === 'video' && m.hasAudio && tr.kind === 'audio'))
-      step = ok(over2.track) && items.every((x) => { const d = p.tracks[x.i + over2.i - mine]; return d && (items.length === 1 || d.kind === p.tracks[x.i].kind) }) ? over2.i - mine : 0
+      step = ok(over2.track) && items.every((x) => { const d = p.tracks[x.i + over2.i - mine]; return items.length > 1 && p.tracks[x.i].kind !== t.kind || d && (items.length === 1 || d.kind === p.tracks[x.i].kind) }) ? over2.i - mine : 0
       g = {}; over = false
       for (const x of items) {
-        const tr = p.tracks[x.i + step], s = x.k.start + dt
-        const bad = busy(tr, s, s + x.k.duration, ids)
+        const own = p.tracks[x.i].kind, stay = items.length > 1 && own !== t.kind // the other half of a pair keeps its track
+        const tr = p.tracks[stay ? x.i : x.i + step], s = x.k.start + dt
+        const bad = !(own === 'audio' && items.some((y) => y.k.group === x.k.group && x.k.group && p.tracks[y.i].kind === 'video')) && busy(tr, s, s + x.k.duration, ids) // sound finds a free track by itself
         over ||= bad
         g[x.k.id] = { start: s, duration: x.k.duration, in: x.k.in, track: tr.id, bad }
       }
       setGhost(g)
     }, async () => {
       if (moved && (Math.abs(dt) > 1e-4 || step)) {
-        await edit([{ op: 'clip.move', ids: [c.id, ...ids.filter((x) => x !== c.id)], at: c.start + dt, track: p.tracks[mine + step].id, mode: 'insert', ripple: over || ripple }])
+        await edit([{ op: 'clip.move', ids: [c.id, ...items.map((x) => x.k.id).filter((x) => x !== c.id)], at: c.start + dt, track: p.tracks[mine + step].id, mode: 'insert', ripple: over || ripple }])
       } else if (!moved && was && !e.shiftKey && ids.length > 1) set({ sel: [c.id] })
       setGhost({})
     })
@@ -364,14 +435,16 @@ export function Timeline() {
     t = Math.max(0, t + magnet([t, t + item.duration], points([])))
     if (!done) { setDrop({ track: tr.id, at: t, dur: item.duration }); return true }
     setDrop(null); unsnap()
-    edit([{ ...item.op, at: t, track: tr.id, mode: 'insert' }]).then((r) => r && set({ sel: r[0], askOff: '' }))
+    edit([{ ...item.op, at: t, track: tr.id, mode: 'insert' }]).then((r) => r && set({ sel: fresh(r[0], tr.kind), askOff: '' }))
     return true
   }
 
   const running = tasks.filter((t) => t.status === 'running')
   const taskFor = (id: string) => running.find((t) => t.scope.clips?.includes(id))
   const now = Date.now()
-  const x0 = view.x - 200, x1 = view.x + view.w + 200
+  const mates = useMemo(() => new Set(withGroup(p, sel).slice(sel.length)), [p, sel])
+  const vx = want.current ?? view.x // in the middle of a zoom, where the view is about to be, or clips far along would be dropped and made again
+  const x0 = vx - OVER, x1 = vx + view.w + OVER
 
   // the prompt box, above whatever is picked
   const spot = useMemo(() => {
@@ -389,7 +462,7 @@ export function Timeline() {
   return (
     <section className="timeline" aria-label="Timeline">
       <Tools one={one} />
-      <div className="tlbody">
+      <div className="tlbody" ref={body} onPointerDownCapture={(e) => { const r = box.current!.getBoundingClientRect(); if (e.clientX >= r.left) hit.current = { t: pos(e.clientX, e.clientY).t, head: clock.t } }} onPointerMove={(e) => { mouse.current = e.clientX }} onPointerLeave={() => { mouse.current = null }}>
         <div className="heads">
           <div style={{ transform: `translateY(${-view.y}px)` }}>
             {p.tracks.map((t, i) => <TrackHead key={t.id} t={t} top={tops[i]} />)}
@@ -408,7 +481,7 @@ export function Timeline() {
                   {cs.map((c) => {
                     const g = ghost[c.id], v = g ? { ...c, start: g.start, duration: g.duration, in: g.in } : c
                     if ((v.start + v.duration) * pps < x0 || v.start * pps > x1) return null
-                    return <ClipView key={c.id} c={v} t={t} m={findMedia(p, c.mediaId)} a={c.mediaId ? assets[c.mediaId] : undefined} pps={pps} x0={x0} x1={x1} sel={sel.includes(c.id)} task={taskFor(c.id)} hot={!!touched[c.id] && now - touched[c.id] < 3000} dragging={!!g} />
+                    return <ClipView key={c.id} c={v} t={t} m={findMedia(p, c.mediaId)} a={c.mediaId ? assets[c.mediaId] : undefined} pps={pps} x0={x0} x1={x1} sel={sel.includes(c.id)} mate={mates.has(c.id)} task={taskFor(c.id)} hot={!!touched[c.id] && now - touched[c.id] < 3000} dragging={!!g} />
                   })}
                   {drop?.track === t.id && <div className="droparea" style={{ transform: `translateX(${drop.at * pps}px)`, width: Math.max(4, drop.dur * pps) }} />}
                 </div>
@@ -437,9 +510,13 @@ export function splitHere() {
   const { sel, project } = get()
   const t = clock.t
   const under = project!.tracks.filter((x) => !x.locked).flatMap((x) => x.clips).filter((c) => c.start < t - 1e-3 && c.start + c.duration > t + 1e-3)
-  const pick = under.filter((c) => sel.includes(c.id))
+  const all = withGroup(project!, sel), pick = under.filter((c) => all.includes(c.id))
   const ids = (pick.length ? pick : under).map((c) => c.id)
   if (ids.length) edit([{ op: 'clip.split', ids, at: t }], 'Split')
+}
+export function group(on: boolean) {
+  const { sel, project } = get(), linked = sel.filter((id) => project!.tracks.some((t) => t.clips.some((c) => c.id === id && c.group)))
+  if (on ? withGroup(project!, sel).length > 1 : linked.length) edit([on ? { op: 'clip.group', ids: sel } : { op: 'clip.ungroup', ids: linked }])
 }
 export function removeSel(rip: boolean) {
   const { sel, range } = get()
@@ -453,6 +530,7 @@ function Tools({ one }: { one?: Clip }) {
   const T = ({ id, icon, label }: { id: typeof tool; icon: React.ReactNode; label: string }) => <button aria-pressed={tool === id} title={label} aria-label={label} onClick={() => set({ tool: id })}>{icon}</button>
   const some = sel.length > 0 || !!range
   const m = findMedia(project, one?.mediaId)
+  const all = project ? withGroup(project, sel) : [], linked = all.some((id) => project!.tracks.some((t) => t.clips.some((c) => c.id === id && c.group)))
   return (
     <div className="tools">
       <div className="grp"><T id="select" icon={<MousePointer2 />} label="Select and move (V)" /><T id="cut" icon={<Scissors />} label="Cut where you click (C)" /><T id="time" icon={<SquareDashedMousePointer />} label="Select a stretch of time (T)" /></div><i className="sep" />
@@ -462,15 +540,16 @@ function Tools({ one }: { one?: Clip }) {
         <button disabled={!some} title="Delete, leave the gap (Delete)" aria-label="Delete, leave the gap" onClick={() => removeSel(false)}><Trash2 /></button>
         <button title="Add a title at the playhead" onClick={() => edit([{ op: 'text.add', text: 'Your title', at: clock.t }]).then((r) => r && set({ sel: r[0], right: 'edit' }))}><Type /> Title</button>
         {m?.kind === 'video' && m.hasAudio && !one?.muted && <button title="Put the sound on its own track" onClick={() => edit([{ op: 'clip.detach', id: one!.id }])}><Unlink /> Detach sound</button>}
+        {linked ? <button title="Move and cut these on their own from now on (Ctrl+Shift+G)" onClick={() => group(false)}><Ungroup /> Ungroup</button> : sel.length > 1 && <button title="Move and cut these together (Ctrl+G)" onClick={() => group(true)}><Group /> Group</button>}
         <button title="Close every gap between clips" aria-label="Close gaps" onClick={() => edit([{ op: 'gaps.close' }])}><AudioLines /></button>
       </div>
       <span className="grow" />
       <div className="grp">
         {advanced && <button aria-pressed={ripple} title="Trimming moves everything after it on the track" onClick={() => set({ ripple: !ripple })}>Ripple</button>}
         <button aria-pressed={snap} title="Snap to edges, markers and the playhead. Hold Alt to skip" aria-label="Snap" onClick={() => set({ snap: !snap })}><Magnet /></button>
-        <button title="Zoom out (-)" aria-label="Zoom out" onClick={() => window.dispatchEvent(new CustomEvent('tl-zoom', { detail: 1 / 1.4 }))}><ZoomOut /></button>
+        <button title="Zoom out (-, or Ctrl and the mouse wheel)" aria-label="Zoom out" onClick={() => window.dispatchEvent(new CustomEvent('tl-zoom', { detail: 1 / 1.4 }))}><ZoomOut /></button>
         <button title="Show the whole edit (Shift+Z)" onClick={() => window.dispatchEvent(new CustomEvent('tl-zoom', { detail: 0 }))}>Fit</button>
-        <button title="Zoom in (+)" aria-label="Zoom in" onClick={() => window.dispatchEvent(new CustomEvent('tl-zoom', { detail: 1.4 }))}><ZoomIn /></button>
+        <button title="Zoom in (+, or Ctrl and the mouse wheel)" aria-label="Zoom in" onClick={() => window.dispatchEvent(new CustomEvent('tl-zoom', { detail: 1.4 }))}><ZoomIn /></button>
       </div>
     </div>
   )
