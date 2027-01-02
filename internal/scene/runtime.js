@@ -63,6 +63,8 @@ vec3 palette(float t,vec3 a,vec3 b,vec3 c,vec3 d){ return a+b*cos(6.28318*(c*t+d
   const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); c.addEventListener('webglcontextlost', () => { if (c.owner === S && S?.o.pixels) S.lost = true }); c.owner = S; return c }
 
   let S = null // the scene that is running
+  // A browser drops every request when a network comes or goes, so a file is asked for again.
+  const again = async (get) => { for (let i = 0; ; i++) { try { return await get(i) } catch (e) { if (i > 7) throw e; await new Promise((r) => setTimeout(r, 30 * 2 ** i)) } } }
 
   /** Everything a scene's code can use, by name. */
   function kit(o) {
@@ -227,7 +229,7 @@ vec3 palette(float t,vec3 a,vec3 b,vec3 c,vec3 d){ return a+b*cos(6.28318*(c*t+d
       return st
     }
     const fontsDone = new Map()
-    const solid = (n) => { if (!fontsDone.has(n)) fontsDone.set(n, fetch(`${o.base}/scene/font/${n}`).then((r) => { if (!r.ok) throw new Error('no font called ' + n); return r.arrayBuffer() }).then((b) => S.THREE.solidFont(b))); return fontsDone.get(n) }
+    const solid = (n) => { if (!fontsDone.has(n)) fontsDone.set(n, again(() => fetch(`${o.base}/scene/font/${n}`).then((r) => (r.ok ? r.arrayBuffer() : null))).then((b) => { if (!b) throw new Error('no font called ' + n); return b }).then((b) => S.THREE.solidFont(b))); return fontsDone.get(n) }
 
     return {
       main, now, own,
@@ -292,9 +294,9 @@ vec3 palette(float t,vec3 a,vec3 b,vec3 c,vec3 d){ return a+b*cos(6.28318*(c*t+d
     const ids = new WeakMap(); let made = 0
     S = { o, free: before, mine: [], footage: {}, offset: 0, seq: (x) => { if (!x) return 0; if (!ids.has(x)) ids.set(x, ++made); return ids.get(x) } }
     for (const n of o.inputs) S.footage[n] = null
-    if (/\b(THREE|stage)\b/.test(o.code)) { S.THREE = { ...(await import(`${o.base}/scene/three.js`)) } }
+    if (/\b(THREE|stage)\b/.test(o.code)) { S.THREE = { ...(await again((i) => import(`${o.base}/scene/three.js${i ? '?' + i : ''}`))) } }
     const all = o.code + JSON.stringify(o.values)
-    await Promise.all(o.fonts.filter((f) => all.includes(f.replace(/-(bold|regular)$/, ''))).map((f) => { const x = new FontFace('offcut-' + f, `url(${o.base}/scene/font/${f})`); document.fonts.add(x); return x.load().catch(() => {}) }))
+    await Promise.all(o.fonts.filter((f) => all.includes(f.replace(/-(bold|regular)$/, ''))).map((f) => again(() => { const x = new FontFace('offcut-' + f, `url(${o.base}/scene/font/${f})`); return x.load().then(() => document.fonts.add(x)) }).catch(() => {})))
     S.kit = kit(o)
     const names = Object.keys(S.kit.names), Async = (async () => {}).constructor
     S.offset = 3 // lines the browser and the next one put before the scene's own

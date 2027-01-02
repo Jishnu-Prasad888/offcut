@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"offcut/internal/fonts"
@@ -177,6 +178,8 @@ type job struct {
 
 	ctx   context.Context // ends with the job, and the programs reading footage with it
 	pipes map[string]io.Reader
+	by    string          // which copy of the page took it
+	had   map[string]*had // the last picture given of each footage
 }
 
 // engine is the browser and the small server it talks to. One serves the whole program.
@@ -307,6 +310,15 @@ func Trouble(args []string) error {
 	return nil
 }
 
+// Shaky breaks one request in so many, for tests.
+var Shaky int64
+
+type nowhere struct{ h http.Header }
+
+func (t nowhere) Header() http.Header         { return t.h }
+func (t nowhere) Write(b []byte) (int, error) { return len(b), nil }
+func (t nowhere) WriteHeader(int)             {}
+
 func (e *engine) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /scene/", Static)
@@ -322,6 +334,14 @@ func (e *engine) routes() http.Handler {
 		case j := <-e.queue:
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(j)
+			time.AfterFunc(3*time.Second, func() { // offered again if it never arrived
+				j.mu.Lock()
+				lost := j.by == "" && !j.done && j.err == nil
+				j.mu.Unlock()
+				if lost {
+					e.queue <- j
+				}
+			})
 		case <-time.After(20 * time.Second):
 			w.WriteHeader(204)
 		case <-r.Context().Done():
@@ -339,11 +359,20 @@ func (e *engine) routes() http.Handler {
 			f(w, r, j)
 		}
 	}
+	mux.HandleFunc("GET /"+e.key+"/got/{run}", with(func(w http.ResponseWriter, r *http.Request, j *job) {
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		if by := r.URL.Query().Get("by"); j.by == "" {
+			j.by = by
+		} else if j.by != by {
+			w.WriteHeader(410)
+		}
+	}))
 	mux.HandleFunc("GET /"+e.key+"/feed/{run}", with(func(w http.ResponseWriter, r *http.Request, j *job) {
 		for _, f := range j.shot.feeds {
 			if f.Name == r.URL.Query().Get("name") {
-				b := make([]byte, f.W*f.H*4)
-				if err := j.read(f, b); err == io.EOF {
+				n, _ := strconv.Atoi(r.URL.Query().Get("n"))
+				if b, err := j.feed(f, n); err == io.EOF {
 					w.WriteHeader(204) // the footage is over: the last picture stays
 				} else if err != nil {
 					j.stop(fmt.Errorf("the footage for %s could not be read", f.Name))
@@ -360,12 +389,18 @@ func (e *engine) routes() http.Handler {
 		n, _ := strconv.Atoi(r.PathValue("n"))
 		b := make([]byte, j.shot.w*j.shot.h*4)
 		if _, err := io.ReadFull(r.Body, b); err != nil {
+			if r.ContentLength == int64(len(b)) {
+				return // the connection broke, and the browser will send it again
+			}
 			j.stop(errors.New("the scene drew a picture of the wrong size"))
 			http.Error(w, "size", 400)
 			return
 		}
 		j.mu.Lock()
 		defer j.mu.Unlock()
+		if n < j.next {
+			return // sent twice
+		}
 		j.px[n] = b
 		j.cond.Broadcast()
 	}))
@@ -381,10 +416,54 @@ func (e *engine) routes() http.Handler {
 		j.stop(fmt.Errorf("the scene stopped: %s", strings.TrimSpace(string(b))))
 	}))
 	mux.HandleFunc("GET /"+e.key+"/out/{id}", e.out)
-	return mux
+	if Shaky == 0 {
+		return mux
+	}
+	var n atomic.Int64
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if k := n.Add(1); k%Shaky == 0 && !strings.Contains(r.URL.Path, "/out/") {
+			if k%(2*Shaky) == 0 {
+				mux.ServeHTTP(nowhere{w.Header()}, r) // done, but the answer is lost
+			}
+			// A browser quietly asks again when a connection just closes. An
+			// answer that contradicts itself is an error that the page sees.
+			if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+				_, _ = c.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n"))
+				_ = c.Close()
+			}
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
-// read takes the next picture of some footage. The browser asks for one at a time.
+// feed gives picture n of some footage. The browser asks for one at a time, and
+// for the same one again when the answer was lost on the way.
+func (j *job) feed(f feed, n int) ([]byte, error) {
+	j.mu.Lock()
+	h := j.had[f.Name]
+	if h == nil {
+		h = &had{n: -1}
+		j.had[f.Name] = h
+	}
+	j.mu.Unlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.n != n {
+		h.n, h.b = n, make([]byte, f.W*f.H*4)
+		h.err = j.read(f, h.b)
+	}
+	return h.b, h.err
+}
+
+type had struct {
+	mu  sync.Mutex
+	n   int
+	b   []byte
+	err error
+}
+
+// read takes the next picture of some footage.
 func (j *job) read(f feed, b []byte) error {
 	j.mu.Lock()
 	r := j.pipes[f.Name]
@@ -439,7 +518,7 @@ func (e *engine) out(w http.ResponseWriter, r *http.Request) {
 	}
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)
-	j := &job{Run: hex.EncodeToString(b), Init: s.setup, Feeds: s.feeds, T: s.t, N: s.n, shot: s, px: map[int][]byte{}, pipes: map[string]io.Reader{}}
+	j := &job{Run: hex.EncodeToString(b), Init: s.setup, Feeds: s.feeds, T: s.t, N: s.n, shot: s, px: map[int][]byte{}, pipes: map[string]io.Reader{}, had: map[string]*had{}}
 	ctx, over := context.WithCancel(context.Background())
 	defer over()
 	j.ctx = ctx
