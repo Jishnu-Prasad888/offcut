@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"offcut/internal/fonts"
+	"offcut/internal/graphic"
 	"offcut/internal/media"
 	"offcut/internal/project"
 )
@@ -103,6 +104,7 @@ func contentSize(l layer, out size) (w, h float64) {
 }
 
 type graph struct {
+	p      *project.Project
 	args   []string
 	filt   []string
 	inputs int
@@ -358,7 +360,9 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 		if still {
 			k.add("trim=end_frame=1")
 		}
-		k.trueColour()
+		if !graphic.IsScene(c.Graphic.SVG) {
+			k.trueColour()
+		}
 		if spread != "" {
 			k.add(spread)
 		}
@@ -936,7 +940,7 @@ func (g *graph) mixIn(base, label, x, y, mode string, dur float64) string {
 // video builds the picture for [a,b) and returns ffmpeg arguments up to the
 // filter graph; the final pad is [vout].
 func video(p *project.Project, out size, a, b float64) ([]string, error) {
-	g := &graph{fps: p.FPS, out: out}
+	g := &graph{p: p, fps: p.FPS, out: out}
 	ls := layers(p, a, b)
 	for _, l := range ls {
 		if l.m != nil {

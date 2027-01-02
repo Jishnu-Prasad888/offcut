@@ -4,7 +4,8 @@ import { clock, isPlaying, onPlay, onTick, poke, seek, toggle } from './clock'
 import { clearLive, conn, edit, eff, findClip, findMedia, fmt, fresh, get, length, mediaUrl, set, setLive, smart, toast, useS } from './store'
 import { at, keyed, putKey } from './anim'
 import { needsGL, Painter } from './gl'
-import { fill as fillSVG } from './graphic'
+import { fill as fillSVG, isScene } from './graphic'
+import { SceneView } from './Scene'
 import type { Clip, Font, Op, Media, Project, Track } from './types'
 import { AskBox } from './AskBox'
 import { NextStep } from './Start'
@@ -165,6 +166,8 @@ const LayerView = ({ l, W, H, media, fonts, fps, end }: { l: Layer; end: number;
       if (keyed(c, 'blur')) { const f = grade(c, u, at(c, 'blur', lt)); if (c.kind === 'adjust') { s.backdropFilter = f; s.setProperty('-webkit-backdrop-filter', f) } else if (inner.current) inner.current.style.filter = f }
     }
     if (on || lt < 0) art.current?.time((c.in ?? 0) + Math.max(0, Math.floor(lt * fps + 0.01) / fps))
+    // A scene plays live. Once it is paused, the picture comes from the exporter, with its motion blur
+    if (c.graphic && isScene(c.graphic.svg)) { if (on && !playing) unseen.add(c.id); else unseen.delete(c.id) }
     const el = av.current
     if (el && timed) {
       const end = c.in + c.duration * c.speed
@@ -255,7 +258,7 @@ const LayerView = ({ l, W, H, media, fonts, fps, end }: { l: Layer; end: number;
             {gl && <canvas ref={cv} style={{ width: '100%', height: '100%', display: 'block' }} />}
             {gl && WEBKIT && <canvas ref={flat} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />}
             {c.text && <TitleView c={c} w={w} u={u * c.scale} font={fonts.find((f) => f.id === c.text!.font) ?? fonts[0]} />}
-            {c.graphic && <GraphicView ref={art} c={c} W={W / u} H={H / u} />}
+            {c.graphic && (isScene(c.graphic.svg) ? <SceneView ref={art} id={c.id} g={c.graphic} W={W / u} H={H / u} end={c.graphic.length || c.duration} fps={fps} px={W * Math.min(window.devicePixelRatio || 1, 1.5)} /> : <GraphicView ref={art} c={c} W={W / u} H={H / u} />)}
           </div>
         </div>
       </div>

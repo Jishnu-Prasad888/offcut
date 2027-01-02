@@ -94,6 +94,13 @@ Rules for your own SVG:
 - Gradients, masks, clipPath and filters such as feGaussianBlur work.
 - Check frames during the entrance, the middle and the exit: `offcut sheet --at 0.3,0.8,2,3.7`.
 
+## Scenes: 3D, shaders, particles, footage in motion
+For anything beyond flat shapes, write a scene: a graphic made of JavaScript. Full reference with a worked example: `offcut guide scenes`.
+    offcut graphics                                           ready-made scenes are listed after the drawings
+    offcut graphic metal-title --at 0 --for 4 title="NORTH"   use one and change its fields
+    offcut graphic - --at 0 --for 5 clip=m2@3.5 <<'JS' ... JS your own code
+Reach for a scene for openings, chapter breaks, reveals, montages of several shots, and the end card.
+
 ## Animation, effects and compositing
     offcut key <id> <property> 0=1 2=1.4:out 3=1              keyframes; times count from the clip's start
     offcut key <id> <property> --clear                        properties: x y scale rotation opacity volume blur

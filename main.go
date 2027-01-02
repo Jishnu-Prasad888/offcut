@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"offcut/internal/project"
+	"offcut/internal/scene"
 )
 
 //go:embed all:frontend/dist
@@ -29,7 +30,11 @@ func main() {
 		}
 	}
 	if len(args) > 0 {
-		os.Exit(command(args))
+		code := command(args)
+		scene.Close()
+		os.Exit(code)
 	}
-	os.Exit(window(open))
+	code := window(open)
+	scene.Close()
+	os.Exit(code)
 }

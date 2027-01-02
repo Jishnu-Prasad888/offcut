@@ -7,10 +7,16 @@ import (
 
 func TestTemplatesAreValid(t *testing.T) {
 	ts := Templates()
-	if len(ts) != 10 {
+	if len(ts) != 10+len(Scenes) {
 		t.Fatal(len(ts))
 	}
 	for _, x := range ts {
+		if IsScene(x.SVG) { // drawn for real in the render package's tests
+			if err := Check(x.SVG, nil); err != nil || x.About == "" {
+				t.Error(x.ID, err, "has no description or a mistake")
+			}
+			continue
+		}
 		for _, s := range [][2]float64{{1920, 1080}, {1080, 1920}} {
 			f, err := Fill(x.SVG, map[string]string{"text": `a <b> & "c"`}, s[0], s[1], 4)
 			if err != nil {

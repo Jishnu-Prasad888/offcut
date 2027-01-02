@@ -137,6 +137,15 @@ func (p *Project) apply(o *Op) (created []string, label string, err error) {
 		}
 		for _, t := range p.Tracks {
 			t.Clips = slices.DeleteFunc(t.Clips, func(c *Clip) bool { return c.MediaID == m.ID })
+			for _, c := range t.Clips {
+				if c.Graphic != nil && Footage != nil {
+					for _, n := range Footage(c.Graphic.SVG) {
+						if footageID(c.Graphic.Values[n]) == m.ID {
+							c.Graphic.Values[n] = ""
+						}
+					}
+				}
+			}
 		}
 		p.Media = slices.DeleteFunc(p.Media, func(x *Media) bool { return x == m })
 		return nil, "Remove " + m.Name, nil
@@ -180,8 +189,11 @@ func (p *Project) apply(o *Op) (created []string, label string, err error) {
 					return nil, "", errf("no graphic template %q; run `offcut graphics` for the list", o.Kind)
 				}
 			}
-			if err := setValues(c, o.Values); err != nil {
+			if err := p.setValues(c, o.Values); err != nil {
 				return nil, "", err
+			}
+			if o.Kind != "" {
+				p.fillFootage(c)
 			}
 		} else if o.Op == "text.add" {
 			c.Text = defaultText()
@@ -297,7 +309,7 @@ func (p *Project) apply(o *Op) (created []string, label string, err error) {
 			if o.Text != "" {
 				c.Graphic.SVG = o.Text
 			}
-			if err := setValues(c, o.Values); err != nil {
+			if err := p.setValues(c, o.Values); err != nil {
 				return nil, "", err
 			}
 		}
@@ -1444,15 +1456,62 @@ var FontExists func(string) bool
 var (
 	Template func(string) string
 	CheckSVG func(svg string, values map[string]string) error
+	Footage  func(src string) []string // the fields of a scene that take a video or picture
 	CheckLUT func(path string) error
 )
 
-func setValues(c *Clip, vs map[string]string) error {
+// footageID takes the file out of "m3@2.5*0.5", which is how a scene names footage.
+func footageID(v string) string {
+	v = strings.TrimPrefix(v, "media:")
+	if i := strings.IndexAny(v, "@*"); i >= 0 {
+		v = v[:i]
+	}
+	return v
+}
+
+// fillFootage puts the project's own videos into a template's empty places, so it shows something at once.
+func (p *Project) fillFootage(c *Clip) {
+	if Footage == nil {
+		return
+	}
+	var have []string
+	for _, kind := range []string{"video", "image"} {
+		for _, m := range p.Media {
+			if m.Kind == kind {
+				have = append(have, m.ID)
+			}
+		}
+	}
+	if len(have) == 0 {
+		return
+	}
+	for i, n := range Footage(c.Graphic.SVG) {
+		if _, ok := c.Graphic.Values[n]; !ok {
+			m := p.FindMedia(have[i%len(have)])
+			v := m.ID
+			if r := i / len(have); r > 0 && m.Duration > 2 { // the same video again: show another part of it
+				v += fmt.Sprintf("@%.2f", math.Mod(float64(r)*m.Duration*0.37, m.Duration*0.8))
+			}
+			c.Graphic.Values[n] = v
+		}
+	}
+}
+
+func (p *Project) setValues(c *Clip, vs map[string]string) error {
 	for k, v := range vs {
 		if len(v) > 2000 {
 			return errf("%s is too long", k)
 		}
 		c.Graphic.Values[k] = v
+	}
+	if Footage != nil {
+		for _, n := range Footage(c.Graphic.SVG) {
+			if id := footageID(c.Graphic.Values[n]); id != "" {
+				if m := p.FindMedia(id); m == nil || m.Kind == "audio" {
+					return errf("%s needs a video or picture from the project, such as m1 or m1@2.5 to start 2.5 seconds in; there is no %q", n, id)
+				}
+			}
+		}
 	}
 	if CheckSVG != nil {
 		return CheckSVG(c.Graphic.SVG, c.Graphic.Values)

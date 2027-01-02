@@ -17,12 +17,16 @@ import (
 type Field struct {
 	Name    string `json:"name"`
 	Default string `json:"default"`
-	Kind    string `json:"kind"` // text, color, number
+	Kind    string `json:"kind"` // text, color, number, media
+	// The ends of a slider, for a number written as {{name|1|0..3}}.
+	Min *float64 `json:"min,omitempty"`
+	Max *float64 `json:"max,omitempty"`
 }
 
 var (
 	holeRe  = regexp.MustCompile(`\{\{([^{}]*)\}\}`)
 	nameRe  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+	rangeRe = regexp.MustCompile(`^(-?[\d.]+)\|(-?[\d.]+)\.\.(-?[\d.]+)$`)
 	colorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 )
 
@@ -36,15 +40,27 @@ func Fields(svg string) []Field {
 			continue
 		}
 		seen[n] = true
-		f := Field{n, d, "text"}
+		f := Field{Name: n, Default: d, Kind: "text"}
 		if colorRe.MatchString(d) {
 			f.Kind = "color"
 		} else if _, err := strconv.ParseFloat(d, 64); err == nil {
 			f.Kind = "number"
+		} else if m := rangeRe.FindStringSubmatch(d); m != nil {
+			lo, _ := strconv.ParseFloat(m[2], 64)
+			hi, _ := strconv.ParseFloat(m[3], 64)
+			f.Kind, f.Default, f.Min, f.Max = "number", m[1], &lo, &hi
+		} else if strings.HasPrefix(d, "media:") {
+			f.Kind = "media"
 		}
 		out = append(out, f)
 	}
 	return out
+}
+
+// IsScene tells code, drawn by package scene, from an SVG drawing.
+func IsScene(src string) bool {
+	s := strings.TrimSpace(src)
+	return s != "" && s[0] != '<'
 }
 
 // Fill puts values into the fields and works out expressions. Besides fields,

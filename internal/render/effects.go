@@ -15,6 +15,7 @@ import (
 	"offcut/internal/graphic"
 	"offcut/internal/media"
 	"offcut/internal/project"
+	"offcut/internal/scene"
 )
 
 // The preview draws the same effects in frontend/src/gl.ts. Change both together.
@@ -309,6 +310,13 @@ func discFile() (string, error) {
 // graphic writes the frames of an SVG and adds them as an input. still is true
 // when nothing moves in this stretch.
 func (g *graph) graphic(c *project.Clip, local, dur float64, w, h int) (idx int, still bool, spread string, err error) {
+	if graphic.IsScene(c.Graphic.SVG) {
+		a, err := scene.Input(g.p, c, local, dur, w, h)
+		if err != nil {
+			return 0, false, "", err
+		}
+		return g.input(a...), false, "", nil
+	}
 	W, H := float64(g.out.W), float64(g.out.H)
 	u := math.Min(W, H) / 1080
 	end := c.Graphic.Length

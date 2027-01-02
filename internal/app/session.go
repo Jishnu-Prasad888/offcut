@@ -22,6 +22,7 @@ import (
 
 func init() {
 	project.FontExists, project.Template, project.CheckSVG = fonts.Exists, graphic.Find, graphic.Check
+	project.Footage = graphic.Footage
 	project.CheckLUT = func(p string) error { _, _, err := media.ReadLUT(p); return err }
 }
 

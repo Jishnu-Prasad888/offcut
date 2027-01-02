@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, Blend, FileCode2, FileVideo, Film, FolderPlus, Image as Img, Layers, Music, Palette, Search, Sparkles, Trash2, Type, Wand2 } from 'lucide-react'
 import { clock } from './clock'
 import { agentName, ask, attempt, call, conn, edit, findClip, findMedia, importPaths, length, mediaUrl, preparing, about as aboutPrep, set, setUpTool, short, smart, toast, useS } from './store'
-import { fill as fillSVG } from './graphic'
+import { fields, fill as fillSVG, isScene } from './graphic'
+import { SceneView, type Timed } from './Scene'
 import { dragIn } from './Timeline'
 import { choose } from './Picker'
 import { FIRST_CUT, inOrder } from './Start'
@@ -101,6 +102,34 @@ function Describe({ hint, wrap }: { hint: string; wrap: (t: string) => string })
   return <div className="ask flat"><div className="askrow"><Sparkles /><input value={v} placeholder={hint} aria-label={hint} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.nativeEvent.isComposing) send() }} />{v && <button className="go" aria-label="Send" onClick={send}><ArrowUp /></button>}</div></div>
 }
 
+/** A scene template: a still picture, and the real thing while the pointer is on it. */
+function SceneTile({ t }: { t: Template }) {
+  const p = useS((s) => s.project)!, u = 1080 / Math.min(p.width, p.height), W = p.width * u, H = p.height * u
+  const [on, setOn] = useState(false), view = useRef<Timed>(null), box = useRef<HTMLSpanElement>(null)
+  const g = useMemo(() => {
+    const vids = p.media.filter((m) => m.kind === 'video'), values: Record<string, string> = {}
+    if (vids.length) fields(t.svg).filter((f) => f.kind === 'media').forEach((f, i) => { values[f.name] = vids[i % vids.length].id })
+    return { svg: t.svg, values }
+  }, [t, p.media])
+  useEffect(() => {
+    if (!on) return
+    const t0 = performance.now(), h = setInterval(() => view.current?.time(((performance.now() - t0) / 1000) % 4), 40)
+    return () => clearInterval(h)
+  }, [on])
+  const op: Op = { op: 'graphic.add', kind: t.id, duration: 4 }
+  return <button className="tile" title={t.about} onPointerEnter={() => setOn(true)} onPointerLeave={() => setOn(false)}
+    onPointerDown={(e) => dragIn(e, { op, name: t.id, kind: 'video', duration: 4 }, () => addAtHead(op))}>
+    <span className="gprev scene" ref={box}><img src={`${conn.url}/scene/poster/${t.id}`} alt="" draggable={false} />{on && <SceneView ref={view} id={'tile-' + t.id} g={g} W={W} H={H} end={4} fps={30} px={260} live />}</span>
+    {t.id[0].toUpperCase() + t.id.slice(1).replaceAll('-', ' ')}</button>
+}
+const BLANK = `// {{title|Hello}} {{color|#ff5a1f}} {{clip|media:}}
+finish({ blur: 8, grain: 0.15 })
+const word = type(v.title, { font: 'anton', size: 400, width: W * 0.85, fit: true })
+function draw(t) {
+  ctx.fillStyle = v.color; ctx.fillRect(0, 0, W, H)
+  cover(footage.clip)
+  word.draw((g, i) => { const p = at(t, i * 0.05, 0.7 + i * 0.05, 'expoOut'); return { y: (1 - p) * 420, mask: true } })
+}`
 function GraphicTile({ t }: { t: Template }) {
   const widths = useS((s) => s.widths), p = useS((s) => s.project)!
   const u = 1080 / Math.min(p.width, p.height), W = p.width * u, H = p.height * u
@@ -120,6 +149,12 @@ function GraphicTile({ t }: { t: Template }) {
     onPointerDown={(e) => dragIn(e, { op, name: t.id, kind: 'video', duration: op.duration as number }, () => addAtHead(op))}><span className="gprev" ref={el as any} />{t.id[0].toUpperCase() + t.id.slice(1).replaceAll('-', ' ')}</button>
 }
 
+/** Shown only when nothing on this computer can export a scene. */
+function SceneSetup() {
+  const k = useS((s) => s.tools).find((t) => t.id === 'scenes')
+  if (!k || k.ready) return null
+  return <p className="note">{k.busy ? `Getting ready: ${Math.round(k.progress * 100)}% downloaded` : <>Scenes play here, but exporting them needs {k.available ? <>a one-time {Math.round(k.size / 1e6)} MB download. <button className="link" onClick={() => setUpTool('scenes').then((ok) => ok && toast('Scenes are ready to export'))}>Set up</button></> : 'Chrome, Chromium, Brave or Edge.'}</>}</p>
+}
 const DRAW = `<svg viewBox="0 0 {{w}} {{h}}" xmlns="http://www.w3.org/2000/svg">
   <text x="{{w/2}}" y="{{h/2}}" text-anchor="middle" font-family="anton" font-size="180" fill="{{color|#ffffff}}">
     <animate attributeName="opacity" values="0;1" dur="0.5s" fill="freeze"/>{{text|Your words}}</text>
@@ -143,8 +178,10 @@ export function Left() {
       <div className="lib">
         {tab === 'media' && <Bin />}
         {tab === 'ai' && <Smart />}
-        {tab === 'titles' && <><Describe hint="Describe a title or graphic" wrap={(t) => `Make an animated SVG graphic at the playhead: ${t}. Make its words and main colours editable fields, and check how it looks.`} />
-          <div className="libscroll"><h4>Animated</h4><div className="tiles">{graphics.map((t) => <GraphicTile key={t.id} t={t} />)}
+        {tab === 'titles' && <><Describe hint="Describe a title or graphic" wrap={(t) => `Make this at the playhead: ${t}. Use an SVG graphic for something flat and simple, and a scene (run "offcut guide scenes" first) for 3D, shaders, particles or footage in motion. Make its words, main colours and shots editable fields, and check how it looks at several moments.`} />
+          <div className="libscroll"><h4>Scenes</h4><SceneSetup /><div className="tiles">{graphics.filter((t) => isScene(t.svg)).map((t) => <SceneTile key={t.id} t={t} />)}
+            <button className="tile" title="Start from a few lines of code" onClick={() => addAtHead({ op: 'graphic.add', text: BLANK, duration: 4 })}><i className="tprev plus"><FileCode2 /></i>Blank scene</button></div>
+          <h4>Animated</h4><div className="tiles">{graphics.filter((t) => !isScene(t.svg)).map((t) => <GraphicTile key={t.id} t={t} />)}
             <button className="tile" title={conn.native ? 'Use an SVG file' : 'Start from a simple SVG and edit its code'} onClick={openSVG}><i className="tprev plus"><FileCode2 /></i>{conn.native ? 'Open an SVG' : 'Blank SVG'}</button></div>
             <h4>Plain</h4><div className="tiles">{TITLES.map((t) => {
               const op: Op = { op: 'text.add', text: t.text, set: t.set, duration: 4 }

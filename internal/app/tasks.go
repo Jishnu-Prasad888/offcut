@@ -23,6 +23,9 @@ import (
 //go:embed guide.md
 var Guide string
 
+//go:embed scenes.md
+var SceneGuide string
+
 type Region struct{ X, Y, W, H float64 } // fractions of the frame, from the top left
 
 // Scope is what the user was pointing at when they asked.

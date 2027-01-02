@@ -43,12 +43,14 @@ type pack struct {
 const (
 	ffURL = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-"
 	whURL = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/"
+	chURL = "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/"
 )
 
 func ffFiles(n string) bool {
 	n = strings.TrimSuffix(n, ".exe")
 	return n == "ffmpeg" || n == "ffprobe" || n == "LICENSE.txt"
 }
+func chFiles(n string) bool { return !strings.HasSuffix(n, ".hyb") }
 func whFiles(n string) bool {
 	return strings.TrimSuffix(n, ".exe") == "whisper-cli" || strings.HasPrefix(n, "libggml") || strings.HasPrefix(n, "libwhisper") ||
 		strings.HasPrefix(n, "ggml") && strings.HasSuffix(n, ".dll") || n == "whisper.dll" || n == "LICENSE"
@@ -68,6 +70,11 @@ var packs = map[string]pack{
 		"linux/amd64":   {{url: whURL + "whisper-bin-ubuntu-x64.tar.gz", sha: "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd", size: 10413708, keep: whFiles}, model},
 		"linux/arm64":   {{url: whURL + "whisper-bin-ubuntu-arm64.tar.gz", sha: "da2e86ac058e1db0281167355428665b82c0d92e4506d186a3894bec55ceefef", size: 4623550, keep: whFiles}, model},
 		"windows/amd64": {{url: whURL + "whisper-bin-x64.zip", sha: "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b", size: 9168428, keep: whFiles}, model},
+	}},
+	// Draws scenes for an export when there is no Chrome or relative of it.
+	"scenes": {id: "scenes", version: "159.0.8154.112", try: []string{"chrome-headless-shell", "--version"}, parts: map[string][]part{
+		"linux/amd64": {{url: chURL + "linux64/chrome-headless-shell-linux64.zip", sha: "698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802", size: 131970436, keep: chFiles}},
+		"linux/arm64": {{url: chURL + "linux-arm64/chrome-headless-shell-linux-arm64.zip", sha: "c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00", size: 130065932, keep: chFiles}},
 	}},
 }
 
@@ -129,10 +136,23 @@ var (
 	live = map[string]*Status{} // downloads that are running, or failed last time
 )
 
+// Browser is the installed browser that can draw scenes, or "".
+func Browser() string {
+	for _, n := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge", "vivaldi"} {
+		if p, err := exec.LookPath(n); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
 func System(id string) bool {
 	has := func(n string) bool { _, err := exec.LookPath(n); return err == nil }
 	if id == "ffmpeg" {
 		return has("ffmpeg") && has("ffprobe")
+	}
+	if id == "scenes" {
+		return Browser() != ""
 	}
 	return has("whisper") || has("whisper-cli") && os.Getenv("OFFCUT_WHISPER_MODEL") != ""
 }
@@ -156,18 +176,21 @@ func Get(id string) Status {
 	return s
 }
 
-func All() []Status { return []Status{Get("ffmpeg"), Get("captions")} }
+func All() []Status { return []Status{Get("ffmpeg"), Get("captions"), Get("scenes")} }
 
 // Install downloads and unpacks one pack. It either finishes completely or
 // leaves nothing behind.
 func Install(ctx context.Context, id string, on func(Status)) (err error) {
 	p, ok := packs[id]
 	if !ok {
-		return fmt.Errorf("nothing called %q to set up; choose ffmpeg or captions", id)
+		return fmt.Errorf("nothing called %q to set up; choose ffmpeg, captions or scenes", id)
 	}
 	if len(p.mine()) == 0 {
 		if id == "ffmpeg" {
 			return errors.New("there is no automatic download of ffmpeg for this system yet. On a Mac, run `brew install ffmpeg`")
+		}
+		if id == "scenes" {
+			return errors.New("there is no automatic download for this system yet. Install Chrome, Chromium, Brave or Edge")
 		}
 		return errors.New("there is no automatic download for this system yet. Install Whisper with `pip install openai-whisper`")
 	}

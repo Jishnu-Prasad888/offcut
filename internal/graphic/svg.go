@@ -558,8 +558,37 @@ func (n *node) write(b *strings.Builder, t float64) {
 	b.WriteString("</" + n.name + ">")
 }
 
+// Footage lists the fields of a scene that take a video or picture.
+func Footage(src string) []string {
+	var o []string
+	if IsScene(src) {
+		for _, f := range Fields(src) {
+			if f.Kind == "media" {
+				o = append(o, f.Name)
+			}
+		}
+	}
+	return o
+}
+
+var drawRe = regexp.MustCompile(`\bdraw\b`)
+
 // Check vets a drawing with its values filled in.
 func Check(svg string, values map[string]string) error {
+	if IsScene(svg) { // the sandbox is what keeps code safe; here only obvious slips are caught
+		for _, f := range Fields(svg) {
+			if !nameRe.MatchString(f.Name) {
+				return fmt.Errorf("%q cannot be used as a field name", f.Name)
+			}
+		}
+		if len(svg) > 1<<20 {
+			return errors.New("the scene's code is over 1 MB")
+		}
+		if !drawRe.MatchString(svg) {
+			return errors.New("a scene needs a function draw(t). A drawing needs to start with <svg")
+		}
+		return nil
+	}
 	s, err := Fill(svg, values, 1920, 1080, 4)
 	if err != nil {
 		return err

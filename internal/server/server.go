@@ -29,6 +29,7 @@ import (
 	"offcut/internal/media"
 	"offcut/internal/project"
 	"offcut/internal/render"
+	"offcut/internal/scene"
 	"offcut/internal/tools"
 )
 
@@ -204,7 +205,7 @@ func (v *Server) guard(h http.Handler) http.Handler {
 				return
 			}
 		}
-		open := strings.HasPrefix(r.URL.Path, "/assets/") || strings.HasPrefix(r.URL.Path, "/fonts/") || r.URL.Path == "/favicon.svg"
+		open := strings.HasPrefix(r.URL.Path, "/assets/") || strings.HasPrefix(r.URL.Path, "/fonts/") || strings.HasPrefix(r.URL.Path, "/scene/") || r.URL.Path == "/favicon.svg"
 		if !open {
 			t := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if t == "" {
@@ -312,6 +313,7 @@ func (v *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) { reply(w, map[string]bool{"ok": true}, nil) })
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) { reply(w, v.state(), nil) })
 	mux.HandleFunc("GET /api/events", v.events)
+	mux.HandleFunc("GET /scene/", scene.Static)
 	mux.HandleFunc("GET /media/{id}/{what}", v.media)
 	mux.HandleFunc("GET /api/frame", v.frame)
 	mux.HandleFunc("GET /api/mask", func(w http.ResponseWriter, r *http.Request) {

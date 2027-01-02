@@ -106,6 +106,17 @@ func Resolve(id string, bold bool) (path string, asc, desc float64, err error) {
 	return filepath.Join(d, f.ID+"-regular.ttf"), f.Regular[0], f.Regular[1], nil
 }
 
+// Names lists every face, such as "sans-bold".
+func Names() []string {
+	var o []string
+	for _, f := range All() {
+		if o = append(o, f.ID+"-regular"); len(f.Bold) > 0 {
+			o = append(o, f.ID+"-bold")
+		}
+	}
+	return o
+}
+
 func Exists(id string) bool {
 	for _, x := range All() {
 		if x.ID == id {

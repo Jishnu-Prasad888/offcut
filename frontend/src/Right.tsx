@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Trash2, Plus, RotateCcw, Sparkles, Square, Terminal, Undo2, X } from 'lucide-react'
 import { clock, onTick, seek } from './clock'
 import { at, EASES, keyed, putKey } from './anim'
-import { fields, words } from './graphic'
+import { fields, isScene, source, words } from './graphic'
 import { agentName, ask, attempt, call, clearLive, edit, eff, findClip, findMedia, set, setLive, saveSettings, smart, soundOf, toast, undoTask, useS } from './store'
 import { addEffect, applyLook, applyTrans, FX, LOOKS, TRANS } from './Left'
 import { stopTask } from './Timeline'
@@ -267,27 +267,36 @@ function Lut({ clips }: { clips: Clip[] }) {
   return <div className="pick"><span>LUT</span>{v ? <><b className="lutname" title={v}>{v.split('/').pop()}</b><button aria-label="Remove LUT" onClick={() => edit([{ op: 'clip.set', ids: clips.map((c) => c.id), set: { lut: '' } }], 'Remove LUT')}><X /></button></> : <button onClick={pick}>Choose a .cube file</button>}</div>
 }
 
+/** Chooses a video or picture for a scene, and where in it to start. */
+function Footage({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const p = useS((s) => s.project)!, s = source(value.replace(/^media:/, '')), m = p.media.find((x) => x.id === s.id)
+  const [at, setAt] = useState(s.start)
+  useEffect(() => setAt(s.start), [s.start])
+  const join = (id: string, t: number) => id && id + (t ? '@' + +t.toFixed(2) : '') + (s.speed !== 1 ? '*' + s.speed : '')
+  return <span className="footage"><select value={m ? s.id : ''} onChange={(e) => onChange(join(e.target.value, 0))}><option value="">None</option>{p.media.filter((x) => x.kind !== 'audio').map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+    {m?.kind === 'video' && <input type="range" aria-label="Starts from" title={`Starts at ${at.toFixed(1)}s`} min={0} max={Math.max(0.1, m.duration - 0.5)} step={0.05} value={at} onChange={(e) => setAt(+e.target.value)} onPointerUp={() => onChange(join(s.id, at))} onKeyUp={() => onChange(join(s.id, at))} />}</span>
+}
 function GraphicPanel({ c }: { c: Clip }) {
   const g = c.graphic!, live = useS((s) => s.live[c.id]?.graphic?.values) ?? {}
   const [code, setCode] = useState<string | null>(null)
   const [v, setV] = useState('')
-  const timer = useRef(0)
+  const timer = useRef(0), scene = isScene(g.svg)
   const put = (name: string, value: string, now = false) => {
     setLive(c.id, { graphic: { ...g, values: { ...g.values, ...live, [name]: value } } })
     clearTimeout(timer.current)
     timer.current = window.setTimeout(async () => { await edit([{ op: 'graphic.set', id: c.id, values: { [name]: value } }], 'Change graphic'); clearLive(c.id) }, now ? 0 : 500)
   }
   const send = async () => { if (v.trim() && (await ask(v, { clips: [c.id], at: clock.t }))) setV('') }
-  return <Section title="Graphic">
+  return <Section title={scene ? 'Scene' : 'Graphic'}>
     {fields(g.svg).map((f) => {
       const val = live[f.name] ?? g.values[f.name] ?? f.default, label = (f.name[0].toUpperCase() + f.name.slice(1)).replace(/(\d+)$/, ' $1')
-      return <label key={f.name} className="pick"><span>{label}</span>{f.kind === 'color' ? <input type="color" value={val} onChange={(e) => put(f.name, e.target.value)} /> : <input value={val} inputMode={f.kind === 'number' ? 'decimal' : undefined} onChange={(e) => put(f.name, e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur() }} />}</label>
+      return <label key={f.name} className="pick"><span>{label}</span>{f.kind === 'media' ? <Footage value={val} onChange={(x) => put(f.name, x, true)} /> : f.max !== undefined ? <input type="range" min={f.min} max={f.max} step={(f.max - f.min!) / 200} value={+val} aria-label={label} onChange={(e) => put(f.name, e.target.value)} /> : f.kind === 'color' ? <input type="color" value={val} onChange={(e) => put(f.name, e.target.value)} /> : <input value={val} inputMode={f.kind === 'number' ? 'decimal' : undefined} onChange={(e) => put(f.name, e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur() }} />}</label>
     })}
     <div className="ask flat"><div className="askrow"><Sparkles /><input value={v} placeholder="Redesign it: say how" aria-label="Redesign this graphic" onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.nativeEvent.isComposing) send() }} />{v && <button className="go" aria-label="Send" onClick={send}><ArrowUp /></button>}</div></div>
-    {code === null ? <button className="wide" onClick={() => setCode(g.svg)}>Edit the SVG</button> : <>
+    {code === null ? <button className="wide" onClick={() => setCode(g.svg)}>{scene ? 'Edit the code' : 'Edit the SVG'}</button> : <>
       <textarea className="code" rows={14} spellCheck={false} value={code} aria-label="SVG code" onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
-      <div className="row"><button className="go" onClick={async () => { if (await edit([{ op: 'graphic.set', id: c.id, text: code }], 'Edit SVG')) toast('Graphic updated') }}>Apply</button><button onClick={() => setCode(null)}>Close</button></div>
-      <p className="note">Write {'{{name|Your text}}'} to make a field. {'{{w}}'}, {'{{h}}'} and {'{{end}}'} are the frame and the time on screen. Animate with animate and animateTransform.</p></>}
+      <div className="row"><button className="go" onClick={async () => { if (await edit([{ op: 'graphic.set', id: c.id, text: code }], scene ? 'Edit scene' : 'Edit SVG')) toast('Graphic updated') }}>Apply</button><button onClick={() => setCode(null)}>Close</button></div>
+      <p className="note">{scene ? <>Write {'{{name|Your text}}'} in a comment to make a field, then read it as v.name. <code>offcut guide scenes</code> lists everything the code can use.</> : <>Write {'{{name|Your text}}'} to make a field. {'{{w}}'}, {'{{h}}'} and {'{{end}}'} are the frame and the time on screen. Animate with animate and animateTransform.</>}</p></>}
   </Section>
 }
 

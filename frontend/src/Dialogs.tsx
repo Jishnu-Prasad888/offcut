@@ -78,6 +78,7 @@ export function SettingsDialog() {
         <h3>On this computer</h3>
         <ToolRow id="ffmpeg" name="Video engine" about="ffmpeg, which reads and exports video" />
         <ToolRow id="captions" name="Captions" about="Turns speech into text. Works offline" />
+        <ToolRow id="scenes" name="Scene renderer" about="Exports 3D and code-drawn scenes. Chrome and its relatives do too" />
         <h3>AI helper</h3>
         <div className="seg" role="radiogroup" aria-label="Agent">{(['claude', 'codex'] as const).map((a) => <button key={a} role="radio" aria-checked={s.agent === a} onClick={() => setS({ ...s, agent: a })}><b>{a === 'claude' ? 'Claude Code' : 'Codex'}</b><span>{agents[a] ? 'Installed' : 'Not found'}</span></button>)}</div>
         <AgentSteps agent={s.agent} state={state} check={check} />

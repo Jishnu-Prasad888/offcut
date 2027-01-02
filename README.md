@@ -83,6 +83,8 @@ The key is stored in `~/.config/offcut/settings.json`, readable only by you.
 - **AI tab:** first cut, cut to the music, tighten talking, grade, vertical version, title design, and a review of
   your edit. These go to the agent. Quick tools beside them run locally: captions, green screen, lower music under speech, beat markers,
   match look, stabilise, smooth slow motion, clean up dark shots, freeze frame.
+- **Scenes:** 3D type, shaders, particles, motion blur and your own footage flying through space. Ten are ready to use, with their
+  words, colours, shots and sliders on the right. Agents write new ones in code (`offcut guide scenes`). The preview and the export run the same code.
 - **Titles and SVG graphics:** ten animated templates, your own SVG files, or describe one to the agent. Words and colours are
   editable fields, and the code is one click away.
 - **Effects:** glow, grain, vignette, sharpen, colour split, glitch, pixelate, old screen, two colours, poster, negative, mirror,
@@ -101,6 +103,11 @@ The key is stored in `~/.config/offcut/settings.json`, readable only by you.
 Start with `<svg viewBox="0 0 {{w}} {{h}}">`; the short side of the frame is always 1080. `{{title|Hello}}` makes a field.
 `{{end-0.5}}`, `{{w/2}}` and `{{width(title,64,anton)}}` are worked out for you. Animate with `<animate>`, `<animateTransform>`
 and `<set>`. Scripts, CSS animation and outside links are refused. `offcut guide` has the full rules.
+
+### How scenes run
+
+A scene's code runs in a sandbox with no network, no files and no view of the app, so a project from someone else can be opened safely.
+Exports draw it in a hidden Chrome, Chromium, Brave or Edge. Without one, `offcut setup scenes` downloads a small renderer (Linux).
 
 ## Command line
 
@@ -140,6 +147,7 @@ or your own Whisper: `whisper`, or `whisper-cli` with `OFFCUT_WHISPER_MODEL` poi
 
     internal/project   the edit, every operation, undo
     internal/render    ffmpeg graphs, effects, segments, exports
+    internal/scene     scenes: the sandbox, and the hidden browser that draws them for an export
     internal/graphic   SVG fields, safety checks, animation, templates
     internal/media     probing, preview copies, waveforms, silence, scenes, beats, stabilising, Whisper
     internal/app       open project, agent tasks, captions, the sample, guide.md (what agents read)

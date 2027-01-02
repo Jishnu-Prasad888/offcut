@@ -12,10 +12,17 @@ export function fields(svg: string): Field[] {
   for (const m of svg.matchAll(hole)) {
     const x = un(m[1]), i = x.indexOf('|')
     if (i < 0) continue
-    const name = x.slice(0, i).trim(), d = x.slice(i + 1)
-    if (!out.some((f) => f.name === name)) out.push({ name, default: d, kind: /^#[0-9a-f]{6}$/i.test(d) ? 'color' : isNum(d) ? 'number' : 'text' })
+    const name = x.slice(0, i).trim(), r = /^([-\d.]+)\|([-\d.]+)\.\.([-\d.]+)$/.exec(x.slice(i + 1)), d = r && isNum(r[1]) ? r[1] : x.slice(i + 1)
+    if (!out.some((f) => f.name === name)) out.push({ name, default: d, kind: /^#[0-9a-f]{6}$/i.test(d) ? 'color' : isNum(d) ? 'number' : d.startsWith('media:') ? 'media' : 'text', ...(r && isNum(r[1]) ? { min: +r[2], max: +r[3] } : {}) })
   }
   return out
+}
+/** Code, rather than an SVG drawing. */
+export const isScene = (src: string) => !/^\s*</.test(src)
+/** Reads "m3@2.5*0.5": a file, where to start in it, and how fast to play it. Mirrors Source() in internal/scene/scene.go. */
+export function source(v: string) {
+  const m = /^(.*?)(?:@([\d.]+))?(?:\*([\d.]+))?$/.exec(v)!
+  return { id: m[1], start: +(m[2] ?? 0) || 0, speed: Math.min(20, +(m[3] ?? 1) || 1) }
 }
 /** The words a graphic shows, to tell it from the others: its text fields, else its first text. */
 const said = new WeakMap<Graphic, string>()

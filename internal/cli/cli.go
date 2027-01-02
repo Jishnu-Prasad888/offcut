@@ -55,7 +55,7 @@ const Usage = `offcut: edit video from the command line, alone or alongside the 
   offcut serve [folder]       no window; prints a browser address
   offcut ask "make it snappier" [--agent claude|codex] [--clips c1,c2]
   offcut sample [folder]      make a small project to play with
-  offcut setup                what is installed; add ffmpeg or captions to download it
+  offcut setup                what is installed; add ffmpeg, captions or scenes to download it
   offcut guide                every editing command, written for agents and people
 
 Editing commands work on the project open in the app, or on the project in the
@@ -305,7 +305,7 @@ func (r *run) graphic(T func(...string) *float64, ap func(...project.Op) error) 
 			svg = string(b)
 		}
 		if strings.TrimSpace(svg) == "" {
-			return errors.New("the SVG is empty")
+			return errors.New("the drawing is empty")
 		}
 		return nil
 	}
@@ -320,7 +320,7 @@ func (r *run) graphic(T func(...string) *float64, ap func(...project.Op) error) 
 				return err
 			}
 		}
-	case what == "-" || strings.HasSuffix(strings.ToLower(what), ".svg"):
+	case what == "-" || strings.HasSuffix(strings.ToLower(what), ".svg") || strings.HasSuffix(strings.ToLower(what), ".js"):
 		if err := read(what); err != nil {
 			return err
 		}
@@ -482,7 +482,7 @@ func (r *run) do(cmd string) error {
 		"add": {"in", "out", "at", "track", "duration", "for", "insert", "overwrite", "free"}, "text": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "color": {"at", "for", "duration", "track", "insert", "overwrite", "free"},
 		"slip": {"to", "by"}, "move": {"to", "by", "track", "ripple", "insert", "overwrite", "free"}, "trim": {"start", "end", "in", "out", "duration", "ripple", "overwrite"},
 		"split": {"at", "all"}, "delete": {"ripple"}, "cut": {"tracks", "leave-gap"}, "speed": {"ripple"}, "transition": {}, "gaps": {"track"}, "captions": {"at", "lang"},
-		"graphic": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "graphics": {}, "adjust": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "effect": {}, "effects": {}, "key": {"clear"},
+		"graphic": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "graphics": {"code"}, "adjust": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "effect": {}, "effects": {}, "key": {"clear"},
 		"greenscreen": {}, "freeze": {"at", "for"}, "beats": {"markers"}, "duck": {"to"}, "match": {}, "process": {},
 		"undo": {"task"}, "redo": {}, "export": {"out-file", "preset", "from", "to", "encoder", "overwrite"}, "ask": {"agent", "clips", "from", "to", "at", "reply", "no-wait"},
 	}
@@ -493,7 +493,7 @@ func (r *run) do(cmd string) error {
 	if err := r.known(al...); err != nil {
 		return err
 	}
-	if n, ok := map[string]int{"timeline": 0, "media": 0, "history": 0, "fonts": 0, "guide": 0, "tasks": 0, "graphics": 0, "effects": 0, "adjust": 0, "gaps": 0, "undo": 0, "redo": 0, "export": 0, "sheet": 0, "project": 0,
+	if n, ok := map[string]int{"timeline": 0, "media": 0, "history": 0, "fonts": 0, "guide": 1, "tasks": 0, "graphics": 0, "effects": 0, "adjust": 0, "gaps": 0, "undo": 0, "redo": 0, "export": 0, "sheet": 0, "project": 0,
 		"clip": 1, "frame": 1, "look": 1, "silences": 1, "scenes": 1, "transcribe": 1, "remove-silence": 1, "add": 1, "color": 1, "greenscreen": 1, "freeze": 1, "beats": 1, "duck": 1, "batch": 1, "cut": 2, "match": 2, "process": 2, "graphic": 2}[cmd]; ok && len(r.pos) > n {
 		return fmt.Errorf("%s does not take %q. %s", cmd, r.pos[n], strings.TrimSpace(helpFor(cmd)))
 	}
@@ -515,6 +515,10 @@ func (r *run) do(cmd string) error {
 
 	switch cmd {
 	case "guide":
+		if len(r.pos) > 0 && strings.HasPrefix(r.pos[0], "scene") {
+			fmt.Fprint(r.out, app.SceneGuide)
+			return nil
+		}
 		fmt.Fprint(r.out, app.Guide)
 		return nil
 	case "timeline":
@@ -713,10 +717,17 @@ func (r *run) do(cmd string) error {
 		}
 		return ap(project.Op{Op: "text.add", Text: strings.ReplaceAll(strings.Join(r.pos, " "), `\n`, "\n"), At: T("at"), Duration: T("for", "duration"), Track: r.flag["track"], Mode: r.mode(), Set: r.kv})
 	case "graphics":
+		if id := r.flag["code"]; id != "" {
+			if graphic.Find(id) == "" {
+				return fmt.Errorf("no template %q", id)
+			}
+			fmt.Fprintln(r.out, graphic.Find(id))
+			return nil
+		}
 		for _, t := range graphic.Templates() {
 			var f []string
 			for _, x := range t.Fields {
-				f = append(f, fmt.Sprintf("%s=%q", x.Name, x.Default))
+				f = append(f, fmt.Sprintf("%s=%q", x.Name, strings.Replace(x.Default, "media:", "m1@0", 1)))
 			}
 			fmt.Fprintf(r.out, "%-12s %s\n             %s\n", t.ID, t.About, strings.Join(f, " "))
 		}
