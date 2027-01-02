@@ -67,7 +67,8 @@ progress { appearance: none; -webkit-appearance: none; border: 0; height: 6px; b
 .x-wipe-right b + b { right: 50% } .x-wipe-left b + b { left: 50% } .x-slide-left b + b { left: 38%; box-shadow: -4px 0 8px #0008 } .x-slide-right b + b { right: 38%; box-shadow: 4px 0 8px #0008 } .x-slide-up b + b { top: 45%; box-shadow: 0 -4px 8px #0008 }
 .dragghost { position: fixed; z-index: 99; left: 0; top: 0; pointer-events: none; background: var(--accent); color: var(--accent-ink); font-weight: 600; padding: 4px 10px; border-radius: 8px }
 
-.monitor { background: var(--stage) } .screen { overflow: hidden; flex: 1; min-height: 0; display: grid; place-items: center; position: relative }
+.monitor { background: var(--stage) } .screen { overflow: hidden; flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; position: relative; contain: strict }
+.sizing .editor > :not(.split) { pointer-events: none } .sizing :is(.stage, .panel, .monitor, .timeline) { will-change: transform } .split.on::before { background: var(--accent) }
 .stage { position: relative; background: #000 } .picture, .lane, .panel, .transport .tc { contain: paint layout style } .picture { position: absolute; inset: 0; overflow: hidden } .stage.pointing { cursor: crosshair; outline: 2px solid var(--agent) }
 .layer { position: absolute; inset: 0 } .content { position: absolute } .content video, .content img, .content > div { display: block } .title { position: absolute; inset: 0; display: flex !important; flex-direction: column; justify-content: center }
 .preparing { width: 100%; height: 100%; display: grid !important; place-items: center; background: var(--raised); color: var(--dim) }
@@ -198,3 +199,5 @@ button.go.ai { background: var(--agent); color: var(--agent-ink) } button.go.ai:
 .note .link { color: var(--accent); padding: 0; display: inline; background: none }
 .curve { display: grid; gap: 6px } .curve svg { width: 100%; height: 100px; background: var(--raised); border-radius: 9px; touch-action: none; overflow: visible } .curve path { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke } .curve line { stroke: var(--line); stroke-dasharray: 3 4 } .curve circle { fill: var(--panel, #fff); stroke: var(--accent); stroke-width: 2; cursor: ns-resize }
 .sounds { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px } .sounds li { display: flex; align-items: center; gap: 8px; padding: 5px 4px; border-radius: 9px } .sounds li:hover { background: var(--raised) } .sounds span { flex: 1; min-width: 0; display: grid } .sounds small { color: var(--dim); font-size: 11.5px; line-height: 1.3 } .sounds button { flex: none } .sounds .add { color: var(--accent) }
+.media, .tiles > .tile { content-visibility: auto; contain-intrinsic-size: auto 96px }
+.sizing :is(.bin, .tiles) { grid-template-columns: repeat(auto-fill, var(--tile, 104px)) }

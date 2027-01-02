@@ -6,6 +6,7 @@ import { agentName, call, attempt, edit, findMedia, fmt, get, length, mediaUrl, 
 import type { Assets, Clip, Media, Op, Project, Task, Track } from './types'
 import { AskBox } from './AskBox'
 import { at as volAt, played } from './anim'
+import { onPanesDone, panes } from './panes'
 
 const HEAD = 128, RULER = 26, VH = 60, AH = 44, GAP = 3
 const heightOf = (t: Track) => (t.kind === 'video' ? VH : AH)
@@ -164,8 +165,11 @@ export function Timeline() {
   }, [p.tracks])
   const bottom = (tops.at(-1) ?? 0) + AH + 24
 
-  const measure = useCallback(() => { const e = box.current; if (e) setView({ x: e.scrollLeft, y: e.scrollTop, w: e.clientWidth, h: e.clientHeight }) }, [])
-  useLayoutEffect(() => { measure(); const o = new ResizeObserver(measure); o.observe(box.current!); return () => o.disconnect() }, [measure])
+  const measure = useCallback(() => { const e = box.current; if (!e) return
+    const n = { x: e.scrollLeft, y: e.scrollTop, w: e.clientWidth, h: e.clientHeight }
+    setView((v) => (v.x === n.x && v.y === n.y && v.w === n.w && (v.h === n.h || panes.moving) ? v : n)) // a new height alone can wait for the end of a drag
+  }, [])
+  useLayoutEffect(() => { measure(); const o = new ResizeObserver(measure); o.observe(box.current!); const off = onPanesDone(measure); return () => { o.disconnect(); off() } }, [measure])
 
   // playhead, and keeping it in view while playing, unless a zoom at the mouse has just left it behind
   const away = useRef(false)

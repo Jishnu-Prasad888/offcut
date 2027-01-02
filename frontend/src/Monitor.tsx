@@ -10,6 +10,7 @@ import type { Clip, Font, Op, Media, Project, Track } from './types'
 import { AskBox } from './AskBox'
 import { NextStep } from './Start'
 import { useSyncExternalStore } from 'react'
+import { onPanesDone, panes } from './panes'
 
 const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v))
 type Layer = { c: Clip; t: Track; to: number; dip: number; flash: boolean; push: string; pushFor: number }
@@ -455,7 +456,7 @@ function EditMonitor() {
   const p = useS((s) => s.project)!
   const fonts = useS((s) => s.fonts)
   const tool = useS((s) => s.tool), region = useS((s) => s.region)
-  const area = useRef<HTMLDivElement>(null)
+  const area = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState([640, 360])
   const [near, setNear] = useState(0)
   const [loop, setLoop] = useState(false)
@@ -466,12 +467,16 @@ function EditMonitor() {
     const fit = () => {
       const r = area.current!.getBoundingClientRect()
       const k = Math.min((r.width - 24) / p.width, (r.height - 16) / p.height)
-      setSize([Math.max(80, Math.floor(p.width * k)), Math.max(45, Math.floor(p.height * k))])
+      const w = Math.max(80, Math.floor(p.width * k)), h = Math.max(45, Math.floor(p.height * k)), st = stage.current!
+      if (panes.moving) { st.style.transform = `scale(${w / st.offsetWidth})`; return } // stretch what is there; draw it sharp when the drag ends
+      st.style.transform = ''
+      setSize((v) => (v[0] === w && v[1] === h ? v : [w, h]))
     }
     fit()
     const o = new ResizeObserver(fit)
     o.observe(area.current!)
-    return () => o.disconnect()
+    const off = onPanesDone(fit)
+    return () => { o.disconnect(); off() }
   }, [p.width, p.height])
   useEffect(() => { let shown = 0; return onTick((t, playing) => {
     if (time.current && (!playing || performance.now() - shown > 66)) { shown = performance.now(); time.current.textContent = fmt(t, p.fps) }
@@ -503,7 +508,7 @@ function EditMonitor() {
   return (
     <section className="monitor" aria-label="Preview">
       <div className="screen" ref={area}>
-        <div className={'stage' + (tool === 'point' ? ' pointing' : '')} style={{ width: W, height: H }} onPointerDown={point}>
+        <div ref={stage} className={'stage' + (tool === 'point' ? ' pointing' : '')} style={{ width: W, height: H }} onPointerDown={point}>
           <div className="picture">
             {show.map((l) => <LayerView key={l.c.id} l={l} W={W} H={H} media={findMedia(p, l.c.mediaId)} fonts={fonts} fps={p.fps} end={len} />)}
             <ExactFrame p={p} layers={show} />

@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ReactNode } from 'react'
+import { Component, useEffect, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { House, Moon, Sun, Keyboard, Redo2, Settings as Cog, Share, Undo2, X } from 'lucide-react'
 import '@fontsource/hanken-grotesk/400.css'
@@ -14,6 +14,7 @@ import { Right } from './Right'
 import { ExportDialog, KeysDialog, SettingsDialog } from './Dialogs'
 import { Welcome } from './Welcome'
 import { Picker } from './Picker'
+import { dragPane } from './panes'
 
 // The native runtime enables file drops from the desktop. It only exists in the app window.
 if (conn.native) import('@wailsio/runtime')
@@ -39,13 +40,18 @@ function keys(e: KeyboardEvent) {
 }
 const zoom = (d: number) => window.dispatchEvent(new CustomEvent('tl-zoom', { detail: d }))
 
-function Split({ dir, onDrag }: { dir: 'x' | 'y'; onDrag: (d: number) => void }) {
+// The sizes live outside React: a divider that moves must not draw every panel again.
+const size = { l: 318, r: 312, h: Math.round(Math.min(340, window.innerHeight * 0.4)) }
+const cols = () => `${size.l}px 0 minmax(0,1fr) 0 ${size.r}px`, rows = () => `44px minmax(0,1fr) 0 ${size.h}px`
+const lim = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
+function Split({ k }: { k: 'l' | 'r' | 'h' }) {
+  const dir = k === 'h' ? 'y' : 'x'
   return <div className={'split ' + dir} onPointerDown={(e) => {
-    e.preventDefault()
-    let last = dir === 'x' ? e.clientX : e.clientY
-    const mv = (ev: PointerEvent) => { const n = dir === 'x' ? ev.clientX : ev.clientY; onDrag(n - last); last = n }
-    const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up) }
-    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up)
+    const grid = e.currentTarget.parentElement!, was = size[k]
+    dragPane(e, dir, (by) => {
+      size[k] = k === 'l' ? lim(was + by, 250, 560) : k === 'r' ? lim(was - by, 250, 520) : lim(was - by, 170, window.innerHeight - 280)
+      if (dir === 'x') grid.style.gridTemplateColumns = cols(); else grid.style.gridTemplateRows = rows()
+    })
   }} />
 }
 
@@ -59,11 +65,9 @@ class Guard extends Component<{ children: ReactNode }, { err?: string }> {
 function Editor() {
   const p = useS((s) => s.project)!, dialog = useS((s) => s.dialog), online = useS((s) => s.online), unsaved = useS((s) => s.unsaved)
   const busy = useS((s) => s.exports.find((x) => x.status === 'running'))
-  const [l, setL] = useState(318), [r, setR] = useState(312), [h, setH] = useState(() => Math.round(Math.min(340, window.innerHeight * 0.4)))
-  const lim = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
   useEffect(() => { window.addEventListener('keydown', keys); return () => window.removeEventListener('keydown', keys) }, [])
   return (
-    <div className="editor" style={{ gridTemplateColumns: `${l}px 0 minmax(0,1fr) 0 ${r}px`, gridTemplateRows: `44px minmax(0,1fr) 0 ${h}px` }}>
+    <div className="editor" style={{ gridTemplateColumns: cols(), gridTemplateRows: rows() }}>
       <header className="top">
         <button title="All projects" aria-label="All projects" onClick={() => { toggle(false); attempt(call('/api/project/close', {})) }}><House /></button>
         <b className="pname">{p.name}</b>
@@ -77,9 +81,9 @@ function Editor() {
         <button title="Settings" aria-label="Settings" onClick={() => set({ dialog: 'settings' })}><Cog /></button>
         <button className="go" onClick={() => { toggle(false); set({ dialog: 'export' }) }}><Share /> {busy ? `Exporting ${Math.round(busy.progress * 100)}%` : 'Export'}</button>
       </header>
-      <Guard><Left /></Guard><Split dir="x" onDrag={(d) => setL((v) => lim(v + d, 250, 560))} />
-      <Guard><Monitor /></Guard><Split dir="x" onDrag={(d) => setR((v) => lim(v - d, 250, 520))} />
-      <Guard><Right /></Guard><Split dir="y" onDrag={(d) => setH((v) => lim(v - d, 170, window.innerHeight - 280))} />
+      <Guard><Left /></Guard><Split k="l" />
+      <Guard><Monitor /></Guard><Split k="r" />
+      <Guard><Right /></Guard><Split k="h" />
       <Guard><Timeline /></Guard>
       {dialog === 'export' && <ExportDialog />}{dialog === 'settings' && <SettingsDialog />}{dialog === 'keys' && <KeysDialog />}
     </div>
