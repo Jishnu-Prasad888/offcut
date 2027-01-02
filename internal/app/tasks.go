@@ -585,6 +585,12 @@ func writeAgentNotes(dir string) {
 func Describe(p *project.Project) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s  %dx%d  %g fps  %.2fs long\n", p.Name, p.Width, p.Height, p.FPS, p.Duration())
+	main := "" // an empty stretch matters on the lowest picture track; titles and sounds have them everywhere
+	for _, t := range p.Tracks {
+		if t.Kind == "video" {
+			main = t.ID
+		}
+	}
 	for _, t := range p.Tracks {
 		var fl []string
 		for k, v := range map[string]bool{"muted": t.Muted, "hidden": t.Hidden, "locked": t.Locked} {
@@ -602,7 +608,7 @@ func Describe(p *project.Project) string {
 		}
 		at := 0.0
 		for _, c := range t.Clips {
-			if c.Start > at+p.Frame()/2 {
+			if c.Start > at+p.Frame()/2 && t.ID == main {
 				fmt.Fprintf(&b, "  -- gap %.2f to %.2f\n", at, c.Start)
 			}
 			at = c.End()
@@ -617,14 +623,36 @@ func Describe(p *project.Project) string {
 		b.WriteString("\n")
 	}
 	if len(p.Media) > 0 {
-		b.WriteString("Media:\n" + DescribeMedia(p))
+		used, n := p.Media, 0
+		if len(used) > 12 { // a long list would bury the edit
+			on := map[string]bool{}
+			for _, t := range p.Tracks {
+				for _, c := range t.Clips {
+					on[c.MediaID] = true
+				}
+			}
+			used = nil
+			for _, m := range p.Media {
+				if on[m.ID] {
+					used = append(used, m)
+				} else {
+					n++
+				}
+			}
+		}
+		b.WriteString("Media:\n" + describeMedia(used))
+		if n > 0 {
+			fmt.Fprintf(&b, "  and %d more not on the timeline. See `offcut media`\n", n)
+		}
 	}
 	return b.String()
 }
 
-func DescribeMedia(p *project.Project) string {
+func DescribeMedia(p *project.Project) string { return describeMedia(p.Media) }
+
+func describeMedia(ms []*project.Media) string {
 	var b strings.Builder
-	for _, m := range p.Media {
+	for _, m := range ms {
 		fmt.Fprintf(&b, "  %-5s %-5s %s", m.ID, m.Kind, m.Name)
 		if m.Kind != "image" {
 			fmt.Fprintf(&b, "  %.2fs", m.Duration)

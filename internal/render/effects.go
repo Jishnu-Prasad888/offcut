@@ -308,7 +308,7 @@ func discFile() (string, error) {
 
 // graphic writes the frames of an SVG and adds them as an input. still is true
 // when nothing moves in this stretch.
-func (g *graph) graphic(c *project.Clip, local, dur float64, w, h int) (idx int, still bool, err error) {
+func (g *graph) graphic(c *project.Clip, local, dur float64, w, h int) (idx int, still bool, spread string, err error) {
 	W, H := float64(g.out.W), float64(g.out.H)
 	u := math.Min(W, H) / 1080
 	end := c.Graphic.Length
@@ -317,39 +317,64 @@ func (g *graph) graphic(c *project.Clip, local, dur float64, w, h int) (idx int,
 	}
 	src, err := graphic.Fill(c.Graphic.SVG, c.Graphic.Values, W/u, H/u, end)
 	if err != nil {
-		return 0, false, err
+		return 0, false, "", err
 	}
 	doc, err := graphic.Parse(src)
 	if err != nil {
-		return 0, false, err
+		return 0, false, "", err
 	}
 	t0 := c.In + local
 	n := int(math.Round(dur * g.fps))
 	if !doc.Animated || (!doc.Loops && t0 >= doc.Until) || n <= 1 {
 		f, err := textFile(doc.Frame(t0+1e-6, w, h), ".svg")
-		return g.input("-i", "file:"+f), true, err
+		return g.input("-i", "file:"+f), true, "", err
 	}
-	d, hit, err := cacheFile("", "svgseq1", src, w, h, t0, n, g.fps)
+	// Frames that stay the same are drawn once and held: drawing is the slow part.
+	// holds says how far the count of drawn frames falls behind, from which one on.
+	type hold struct{ from, late int }
+	frames, holds := []string{}, []hold{{0, 0}}
+	for i := 0; i < n; i++ {
+		// a hair past the frame time, so a step at exactly this moment has happened
+		f := doc.Frame(t0+float64(i)/g.fps+1e-6, w, h)
+		if i > 0 && f == frames[len(frames)-1] {
+			continue
+		}
+		if late := i - len(frames); late != holds[len(holds)-1].late {
+			holds = append(holds, hold{len(frames), late})
+		}
+		frames = append(frames, f)
+	}
+	d, hit, err := cacheFile("", "svgseq2", src, w, h, t0, n, g.fps)
 	if err != nil {
-		return 0, false, err
+		return 0, false, "", err
 	}
 	if !hit {
 		tmp, err := os.MkdirTemp(filepath.Dir(d), "seq")
 		if err != nil {
-			return 0, false, err
+			return 0, false, "", err
 		}
-		for i := 0; i < n; i++ {
-			// a hair past the frame time, so a step at exactly this moment has happened
-			if err := os.WriteFile(filepath.Join(tmp, fmt.Sprintf("%05d.svg", i)), []byte(doc.Frame(t0+float64(i)/g.fps+1e-6, w, h)), 0o644); err != nil {
-				return 0, false, err
+		for i, f := range frames {
+			if err := os.WriteFile(filepath.Join(tmp, fmt.Sprintf("%05d.svg", i)), []byte(f), 0o644); err != nil {
+				return 0, false, "", err
 			}
 		}
 		if err := os.Rename(tmp, d); err != nil {
 			os.RemoveAll(tmp)
 			if _, e := os.Stat(d); e != nil {
-				return 0, false, err
+				return 0, false, "", err
 			}
 		}
 	}
-	return g.input("-f", "image2", "-framerate", fpsArg(g.fps), "-start_number", "0", "-i", filepath.Join(d, "%05d.svg")), false, nil
+	if len(holds) > 1 {
+		var late func(lo, hi int) string
+		late = func(lo, hi int) string {
+			if hi-lo == 1 {
+				return fmt.Sprint(holds[lo].late)
+			}
+			m := (lo + hi) / 2
+			return fmt.Sprintf("if(lt(N,%d),%s,%s)", holds[m].from, late(lo, m), late(m, hi))
+		}
+		spread = fmt.Sprintf("setpts='(N+%s)/(%s)/TB',fps=%s:start_time=0", late(0, len(holds)), fpsArg(g.fps), fpsArg(g.fps))
+	}
+	return g.input("-f", "image2", "-framerate", fpsArg(g.fps), "-start_number", "0", "-i", filepath.Join(d, "%05d.svg")), false, spread, nil
 }

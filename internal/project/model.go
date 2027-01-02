@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -379,7 +380,16 @@ func (p *Project) FindMedia(id string) *Media {
 			return m
 		}
 	}
-	return nil
+	var hit *Media // the name without its ending, when only one file fits
+	for _, m := range p.Media {
+		if strings.EqualFold(strings.TrimSuffix(m.Name, filepath.Ext(m.Name)), id) {
+			if hit != nil {
+				return nil
+			}
+			hit = m
+		}
+	}
+	return hit
 }
 
 func (p *Project) FindTrack(id string) *Track {

@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AudioLines, Eye, EyeOff, Flag, Lock, LockOpen, Magnet, MousePointer2, Plus, Scissors, Square, Trash2, Type, Group, Ungroup, Unlink, Volume2, VolumeX, ZoomIn, ZoomOut, SquareDashedMousePointer, FoldHorizontal } from 'lucide-react'
+import { words } from './graphic'
 import { clock, onTick, seek, toggle } from './clock'
 import { agentName, call, attempt, edit, findMedia, fmt, get, length, mediaUrl, preparing, about, fresh, set, useS, withGroup } from './store'
 import type { Assets, Clip, Media, Op, Project, Task, Track } from './types'
@@ -118,7 +119,7 @@ const ClipView = memo(function ClipView({ c, t, m, a, pps, x0, x1, sel, mate, ta
       {m && <canvas ref={cv} style={{ left: vx0, width: cw, height: h }} />}
       {Object.keys(c.keys).length > 0 && [...new Set(Object.values(c.keys).flat().map((k) => k.t))].filter((t) => t >= -1e-6 && t <= c.duration + 1e-6 && t * pps > vx0 - 10 && t * pps < vx1 + 10).map((t) => <i key={t} className="kd" style={{ left: t * pps }} />)}
       {c.fill && c.kind === 'color' && <span className="swatch" style={{ background: c.fill }} />}
-      <span className="cname" style={{ left: Math.max(6, vx0 + 6) }}>{a?.missing ? 'Missing: ' : ''}{c.kind === 'text' ? c.text!.content.replaceAll('\n', ' ') : c.name}{c.speed !== 1 ? `  ${c.speed}x` : ''}{c.reverse ? '  backwards' : ''}{c.freeze ? '  frozen' : ''}</span>
+      <span className="cname" style={{ left: Math.max(6, vx0 + 6) }}>{a?.missing ? 'Missing: ' : ''}{c.kind === 'text' ? c.text!.content.replaceAll('\n', ' ') : (c.graphic && words(c.graphic)) || c.name}{c.speed !== 1 ? `  ${c.speed}x` : ''}{c.reverse ? '  backwards' : ''}{c.freeze ? '  frozen' : ''}</span>
       {td > 0 && <span className="trans" style={{ width: Math.min(td, w) }} title={`Enters with ${c.transition.type}`} />}
       {c.fadeIn > 0 && <svg className="fade" width={Math.min(w, c.fadeIn * pps)} height={h} preserveAspectRatio="none" viewBox="0 0 1 1"><path d="M0 0H1L0 1z" /></svg>}
       {c.fadeOut > 0 && <svg className="fade out" width={Math.min(w, c.fadeOut * pps)} height={h} preserveAspectRatio="none" viewBox="0 0 1 1"><path d="M0 0H1V1z" /></svg>}
@@ -242,7 +243,12 @@ export function Timeline() {
   }, [zoom, measure])
   const first = useRef('')
   const dir = useS((s) => s.dir)
-  useEffect(() => { if (first.current !== dir && len > 0) { first.current = dir; window.dispatchEvent(new CustomEvent('tl-zoom', { detail: 0 })) } }, [dir, len])
+  useEffect(() => { if (first.current !== dir && len > 0) { 
+    first.current = dir
+    window.dispatchEvent(new CustomEvent('tl-zoom', { detail: 0 }))
+    const main = p.tracks.findLastIndex((t) => t.kind === 'video') // the main video is the lowest picture track: open on it, with a sound track below
+    if (main >= 0) box.current!.scrollTop = Math.max(0, tops[main] + heightOf(p.tracks[main]) + AH + 24 - box.current!.clientHeight)
+   } }, [dir, len])
 
   useLayoutEffect(() => {
     const el = ruler.current!, d = window.devicePixelRatio || 1

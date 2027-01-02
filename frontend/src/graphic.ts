@@ -1,4 +1,6 @@
-import type { Field } from './types'
+import type { Clip, Field } from './types'
+
+type Graphic = NonNullable<Clip['graphic']>
 
 // Mirrors internal/graphic/fill.go: fields, sums and text widths.
 const hole = /\{\{([^{}]*)\}\}/g
@@ -14,6 +16,17 @@ export function fields(svg: string): Field[] {
     if (!out.some((f) => f.name === name)) out.push({ name, default: d, kind: /^#[0-9a-f]{6}$/i.test(d) ? 'color' : isNum(d) ? 'number' : 'text' })
   }
   return out
+}
+/** The words a graphic shows, to tell it from the others: its text fields, else its first text. */
+const said = new WeakMap<Graphic, string>()
+export function words(g: Graphic): string {
+  let s = said.get(g)
+  if (s === undefined) {
+    const own = fields(g.svg).filter((f) => f.kind === 'text').map((f) => g.values[f.name] ?? f.default).filter((v) => /\p{L}/u.test(v))
+    s = (own.length ? own.join(' ') : un((g.svg.match(/<text[^>]*>([\s\S]*?)<\/text>/)?.[1] ?? '').replace(/<[^>]*>|\{\{.*?\}\}/g, ' '))).replace(/\s+/g, ' ').trim()
+    said.set(g, s)
+  }
+  return s
 }
 export function textWidth(s: string, font: string, size: number, widths: Record<string, Record<string, number>>) {
   const t = widths[font.endsWith('-bold') ? (widths[font] ? font : font.slice(0, -5) + '-regular') : font + '-regular'] ?? widths['sans-regular'] ?? {}

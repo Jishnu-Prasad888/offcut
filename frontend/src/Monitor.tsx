@@ -164,7 +164,7 @@ const LayerView = ({ l, W, H, media, fonts, fps, end }: { l: Layer; end: number;
       if (box.current) box.current.style.transform = `translate(-50%,-50%) translate(${mx * box.current.offsetWidth + (at(c, 'x', lt) - c.x) * W + sx}px,${(at(c, 'y', lt) - c.y) * H + sy}px) scale(${(mz * zoom * (1 + 0.06 * shake) * at(c, 'scale', lt)) / c.scale}) rotate(${at(c, 'rotation', lt) + turn}deg)`
       if (keyed(c, 'blur')) { const f = grade(c, u, at(c, 'blur', lt)); if (c.kind === 'adjust') { s.backdropFilter = f; s.setProperty('-webkit-backdrop-filter', f) } else if (inner.current) inner.current.style.filter = f }
     }
-    if (on || lt < 0) art.current?.time((c.in ?? 0) + Math.max(0, lt))
+    if (on || lt < 0) art.current?.time((c.in ?? 0) + Math.max(0, Math.floor(lt * fps + 0.01) / fps))
     const el = av.current
     if (el && timed) {
       const end = c.in + c.duration * c.speed
@@ -212,9 +212,10 @@ const LayerView = ({ l, W, H, media, fonts, fps, end }: { l: Layer; end: number;
         const bw = box.current.offsetWidth, k = Math.min(window.devicePixelRatio || 1, 1.5, 1280 / Math.max(bw, 1))
         const v = from instanceof HTMLVideoElement ? from : null
         const sig = [v ? v.currentTime : exact.current.key, lt, bw, u, k].join()
-        const d = drawn.current
-        if (playing || d.sig !== sig || d.c !== c || d.pt !== pt || d.left > 0) {
-          drawn.current = { sig, c, pt, left: d.sig !== sig || d.c !== c || d.pt !== pt ? 2 : d.left - 1 } // a new frame can arrive a moment after the seek
+        const d = drawn.current, shown = `frame ${Math.floor(lt * fps + 0.01)} ${bw}` // while playing, once for each frame of the video and not of the screen
+        if (playing ? d.sig !== shown || d.c !== c || d.pt !== pt || d.left > 0 : d.sig !== sig || d.c !== c || d.pt !== pt || d.left > 0) {
+          if (playing) drawn.current = { sig: shown, c, pt, left: 0 }
+          else drawn.current = { sig, c, pt, left: d.sig !== sig || d.c !== c || d.pt !== pt ? 2 : d.left - 1 } // a new frame can arrive a moment after the seek
           pt.draw(from, c, bw * k, box.current.offsetHeight * k, media?.width ?? 1, media?.height ?? 1, u * k, lt, fps)
           if (flat.current && !playing) { // WebKit puts a WebGL canvas on screen one drawing late. A plain one is on time
             const f = flat.current, g = cv.current!
@@ -263,9 +264,21 @@ const LayerView = ({ l, W, H, media, fonts, fps, end }: { l: Layer; end: number;
   )
 }
 
+/** When nothing in a drawing moves any more. Mirrors anim.stop() in internal/graphic/svg.go. */
+function endOf(svg: SVGSVGElement | null) {
+  const sec = (s: string | null) => (parseFloat(s ?? '') || 0) / (/ms\s*$/.test(s ?? '') ? 1000 : 1)
+  let end = 0
+  svg?.querySelectorAll('animate,animateTransform,set').forEach((a) => {
+    const n = a.getAttribute('repeatCount')
+    end = Math.max(end, sec(a.getAttribute('begin')) + (n === 'indefinite' ? Infinity : sec(a.getAttribute('dur')) * (parseFloat(n ?? '') || 1)))
+  })
+  return end + 0.1
+}
+
 /** Plays an SVG in step with the playhead. A shadow root keeps its ids and styles to itself. */
 const GraphicView = forwardRef(function GraphicView({ c, W, H }: { c: Clip; W: number; H: number }, ref: React.Ref<{ time: (t: number) => void }>) {
   const host = useRef<HTMLDivElement>(null), svg = useRef<SVGSVGElement | null>(null)
+  const at = useRef(-1), still = useRef(Infinity) // the time it shows, and when its last animation ends
   const widths = useS((s) => s.widths)
   const g = c.graphic!
   const html = useMemo(() => fillSVG(g.svg, g.values, W, H, g.length || c.duration, widths), [g.svg, g.values, W, H, g.length, c.duration, widths])
@@ -275,9 +288,10 @@ const GraphicView = forwardRef(function GraphicView({ c, W, H }: { c: Clip; W: n
     const el = r.querySelector('svg')
     svg.current = el
     if (el) { el.setAttribute('width', '100%'); el.setAttribute('height', '100%'); el.style.display = 'block'; el.pauseAnimations?.() }
+    at.current = -1; still.current = endOf(el)
     poke(4)
   }, [html])
-  useImperativeHandle(ref, () => ({ time: (t) => { const e = svg.current; if (e?.setCurrentTime) { e.pauseAnimations(); e.setCurrentTime(t + 1e-6) } } }), [])
+  useImperativeHandle(ref, () => ({ time: (t) => { const e = svg.current; t = Math.min(t, still.current); if (t === at.current) return; at.current = t; if (e?.setCurrentTime) { e.pauseAnimations(); e.setCurrentTime(t + 1e-6) } } }), [])
   return <div ref={host} className="fillbox" />
 })
 

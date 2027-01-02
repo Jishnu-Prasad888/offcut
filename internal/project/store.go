@@ -1,6 +1,7 @@
 package project
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -134,7 +135,9 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	_ = os.MkdirAll(filepath.Join(dir, ".offcut"), 0o755)
-	return &Store{p: &p, Dir: dir, rev: 1, savedRev: 1}, nil
+	s := &Store{p: &p, Dir: dir, rev: 1, savedRev: 1}
+	s.recall(b)
+	return s, nil
 }
 
 // Save writes the project file in one step, so a crash never leaves half a file.
@@ -142,7 +145,7 @@ func (s *Store) Save() error {
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
 	s.mu.Lock()
-	q, rev := s.p.Clone(), s.rev
+	q, rev, hist := s.p.Clone(), s.rev, s.past()
 	s.mu.Unlock()
 	for _, m := range q.Media {
 		if r, err := filepath.Rel(s.Dir, m.Path); err == nil && !strings.HasPrefix(r, "..") {
@@ -159,7 +162,9 @@ func (s *Store) Save() error {
 					s.backed = os.WriteFile(filepath.Join(s.Dir, ".offcut", "project.bak"), old, 0o644) == nil
 				}
 			}
-			err = os.Rename(tmp, file)
+			if err = os.Rename(tmp, file); err == nil {
+				s.remember(b, hist)
+			}
 		}
 	}
 	s.mu.Lock()
@@ -178,6 +183,77 @@ func (s *Store) Save() error {
 		tell(err)
 	}
 	return err
+}
+
+// past is the history in the form it is kept on disk.
+func (s *Store) past() []pastEntry {
+	h := s.hist[max(0, len(s.hist)-200):]
+	out := make([]pastEntry, len(h))
+	for i, e := range h {
+		out[i].Entry = *e
+		for _, c := range e.changes { // the maps are never changed once made
+			out[i].Changes = append(out[i].Changes, pastChange{c.kind, c.id, c.before, c.after})
+		}
+	}
+	return out
+}
+
+type pastChange struct {
+	Kind   string         `json:"kind"`
+	ID     string         `json:"id"`
+	Before map[string]any `json:"before"`
+	After  map[string]any `json:"after"`
+}
+
+type pastEntry struct {
+	Entry
+	Changes []pastChange `json:"changes"`
+}
+
+// past steps belong to one exact saved project in one place. With any other, undo would guess.
+type pastFile struct {
+	Of      string      `json:"of"`
+	Dir     string      `json:"dir"`
+	Entries []pastEntry `json:"entries"`
+}
+
+func (s *Store) historyFile() string { return filepath.Join(s.Dir, ".offcut", "history.json") }
+
+func sumOf(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+
+// remember keeps undo working after the project is closed. Failing only costs that.
+func (s *Store) remember(saved []byte, h []pastEntry) {
+	b, err := json.Marshal(pastFile{sumOf(saved), s.Dir, h})
+	if err != nil {
+		return
+	}
+	if tmp := s.historyFile() + ".tmp"; os.WriteFile(tmp, b, 0o644) == nil {
+		_ = os.Rename(tmp, s.historyFile())
+	}
+}
+
+func (s *Store) recall(saved []byte) {
+	b, err := os.ReadFile(s.historyFile())
+	var f pastFile
+	if err != nil || json.Unmarshal(b, &f) != nil || f.Of != sumOf(saved) || f.Dir != s.Dir {
+		return
+	}
+	var hist []*Entry
+	for i := range f.Entries {
+		e := f.Entries[i].Entry
+		for _, c := range f.Entries[i].Changes {
+			for _, m := range []map[string]any{c.Before, c.After} {
+				if g := decode[Clip](m).Graphic; c.Kind == "clip" && g != nil && CheckSVG != nil && CheckSVG(g.SVG, g.Values) != nil {
+					return // the same rule as for the project itself
+				}
+			}
+			e.changes = append(e.changes, change{c.Kind, c.ID, c.Before, c.After})
+		}
+		e.Rev = 0 // before anything that happens from now on
+		s.nextE = max(s.nextE, e.ID)
+		hist = append(hist, &e)
+	}
+	s.hist = hist
 }
 
 // writeSynced waits for the disk, so losing power cannot leave an empty project.
@@ -250,8 +326,22 @@ func (s *Store) Apply(who Actor, label string, ops []Op) (Result, error) {
 	q := s.p.Clone()
 	res := Result{}
 	var labels []string
+	named := map[string]string{}
 	for i := range ops {
-		ids, l, err := q.run(&ops[i])
+		var ids []string
+		var l string
+		o := ops[i]
+		err := o.named(named)
+		if err == nil {
+			ids, l, err = q.run(&o)
+		}
+		if err == nil && o.As != "" {
+			if len(ids) == 0 {
+				err = errf("there is nothing new to name %q", o.As)
+			} else {
+				named[o.As] = ids[0]
+			}
+		}
 		if err != nil {
 			if len(ops) > 1 {
 				err = fmt.Errorf("operation %d (%s): %w. Nothing was changed", i+1, ops[i].Op, err)
@@ -326,14 +416,15 @@ func filter(h []*Entry, f func(*Entry) bool) []*Entry {
 // entities flattens a project so two versions can be compared piece by piece.
 func entities(p *Project) map[[2]string]map[string]any {
 	m := map[[2]string]map[string]any{}
-	m[[2]string{"project", ""}] = map[string]any{"name": p.Name, "width": p.Width, "height": p.Height, "fps": p.FPS}
+	// numbers are float64 throughout, as they are in a history read back from disk
+	m[[2]string{"project", ""}] = map[string]any{"name": p.Name, "width": float64(p.Width), "height": float64(p.Height), "fps": p.FPS}
 	for i, x := range p.Media {
 		e := toMap(x)
-		e["_i"] = i
+		e["_i"] = float64(i)
 		m[[2]string{"media", x.ID}] = e
 	}
 	for i, t := range p.Tracks {
-		m[[2]string{"track", t.ID}] = map[string]any{"id": t.ID, "kind": t.Kind, "name": t.Name, "muted": t.Muted, "hidden": t.Hidden, "locked": t.Locked, "_i": i}
+		m[[2]string{"track", t.ID}] = map[string]any{"id": t.ID, "kind": t.Kind, "name": t.Name, "muted": t.Muted, "hidden": t.Hidden, "locked": t.Locked, "_i": float64(i)}
 		for _, c := range t.Clips {
 			e := toMap(c)
 			e["_track"] = t.ID

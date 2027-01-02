@@ -5,7 +5,7 @@ the user is looking at. They keep editing while you work, so refer to clips by i
 and never assume positions stayed the same.
 
 ## Way of working
-1. Read: `offcut timeline` (ids, times, settings). `offcut media` lists sources.
+1. Read: `offcut timeline` (ids, times, settings). `offcut media` lists sources; name one by id or file name.
 2. Look before judging pictures: `offcut sheet` (moments of the edit), `offcut look m1`
    (moments of a source), `offcut frame 12.5` (one exact frame). Each prints an image
    path. Open it with your image reading tool.
@@ -38,12 +38,13 @@ If captions or `transcribe` say they need a download, tell the user to press "Se
 
 ## Editing
     offcut import <files or folders...>
-    offcut add <media> [--in t --out t] [--at t] [--track V1] [--duration t] [key=value...]
+    offcut add <media> [--in t --out t] [--at t] [--track V1] [--duration t] [speed=2] [key=value...]
     offcut text "Words" [--at t] [--for t] [--track V2] [key=value...]     \n makes a new line
     offcut color "#101010" [--at t] [--for t] [--track V1]
     offcut set <ids...> key=value...
     offcut move <ids...> --to t | --by t [--track V2] [--ripple]
     offcut trim <id> [--start t] [--end t] [--in t] [--out t] [--duration t] [--ripple]
+    offcut slip <ids...> --to 12.5 | --by -2                 same place and length, another moment of the source
     offcut split <ids...>|--all --at t
     offcut delete <ids...> [--ripple]
     offcut cut <from> <to> [--tracks V1,A1] [--leave-gap]    removes time from the edit
@@ -143,9 +144,19 @@ themselves: keep lines under about 25 characters at size 110 on a wide frame, 14
      {"op":"clip.set","ids":["c3","c4"],"set":{"volume":0.6}},
      {"op":"text.add","text":"Day one","at":0,"duration":3,"set":{"y":0.35,"text.size":80}}]
     JSON
-Ops: clip.add{media,in,out,at,track,mode} text.add{text,at,duration,track,set}
+Give an operation `"as":"intro"` to name what it makes. Later ones in the same batch can use `"$intro"` wherever an id or
+track goes, so a whole edit can be built in one batch:
+
+    [{"op":"track.add","kind":"video","as":"top"},
+     {"op":"clip.add","media":"beach","in":4,"out":8,"at":0,"track":"V1","set":{"speed":2,"fit":"cover"},"as":"intro"},
+     {"op":"keys.set","id":"$intro","kind":"scale","keys":[{"t":0,"v":1},{"t":2,"v":1.2}]},
+     {"op":"text.add","text":"Day one","at":0,"duration":2,"track":"$top"}]
+
+`in` and `out` are source times: 4 seconds of source at speed 2 take 2 on the timeline.
+
+Ops: clip.add{media,in,out,at,duration,track,mode,set} text.add{text,at,duration,track,set}
 color.add clip.set{id|ids,set} clip.move{id|ids,at|delta,track,mode,ripple}
-clip.trim{id,from,to,in,out,duration,ripple} clip.split{id|all,at} clip.delete{ids,ripple}
+clip.trim{id,from,to,in,out,duration,ripple} clip.slip{ids,at|delta} clip.split{id|all,at} clip.delete{ids,ripple}
 clip.speed{id,value,ripple} clip.duplicate clip.detach clip.group{ids} clip.ungroup{ids} range.delete{from,to}|{ranges:[[a,b]]}
 transition.set{ids,kind,duration} gaps.close track.add{kind} track.set{id,set} marker.add{at,text}
 project.set{set} effect.add{ids,kind,set} keys.set{id,kind,keys:[{t,v,ease}]} graphic.add{text|kind,values,at,duration,set}

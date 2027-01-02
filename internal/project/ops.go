@@ -38,6 +38,54 @@ type Op struct {
 	Ease     string            `json:"ease,omitempty"`
 	Index    *int              `json:"index,omitempty"`
 	Values   map[string]string `json:"values,omitempty"`
+	As       string            `json:"as,omitempty"` // a name for what this makes, so later operations can say "$name"
+}
+
+// named puts ids in place of the "$names" given by earlier operations.
+func (o *Op) named(ids map[string]string) error {
+	get := func(s *string) error {
+		n, ok := strings.CutPrefix(*s, "$")
+		if !ok {
+			return nil
+		}
+		id, ok := ids[n]
+		if !ok {
+			return errf("nothing earlier was named %q; give an operation \"as\":%q first", n, n)
+		}
+		*s = id
+		return nil
+	}
+	o.IDs, o.Tracks = slices.Clone(o.IDs), slices.Clone(o.Tracks)
+	all := []*string{&o.ID, &o.Media, &o.Track}
+	for i := range o.IDs {
+		all = append(all, &o.IDs[i])
+	}
+	for i := range o.Tracks {
+		all = append(all, &o.Tracks[i])
+	}
+	for _, s := range all {
+		if err := get(s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// these belong to an operation of their own, not to a change of settings
+var elsewhere = map[string]string{"start": "use move", "duration": "use trim", "in": "use trim", "speed": "use speed", "keys": "use key", "effects": "use effect", "graphic": "use graphic", "freeze": "use freeze", "group": "use group and ungroup"}
+
+// fresh refuses settings that would contradict what a new clip is made from.
+func fresh(set map[string]any) error {
+	for _, k := range []string{"id", "kind", "mediaId", "start", "duration", "in", "freeze", "graphic", "group"} {
+		if _, bad := set[k]; bad {
+			hint := map[string]string{"start": "use at", "duration": "give it beside the settings", "in": "give it beside the settings"}[k]
+			if hint == "" {
+				hint = "it follows from what is added"
+			}
+			return errf("%s cannot be set on a new clip; %s", k, hint)
+		}
+	}
+	return nil
 }
 
 func F(v float64) *float64 { return &v }
@@ -149,6 +197,9 @@ func (p *Project) apply(o *Op) (created []string, label string, err error) {
 			c.Duration = *o.Duration
 		}
 		c.ID = p.id("c")
+		if err := fresh(o.Set); err != nil {
+			return nil, "", err
+		}
 		if err := patchClip(c, o.Set); err != nil {
 			return nil, "", err
 		}
@@ -185,7 +236,10 @@ func (p *Project) apply(o *Op) (created []string, label string, err error) {
 			}
 			for _, k := range []string{"id", "kind", "mediaId", "start", "duration", "in", "speed", "freeze", "keys", "effects", "graphic", "group"} {
 				if _, bad := o.Set[k]; bad {
-					hint := map[string]string{"start": "use move", "duration": "use trim", "in": "use trim", "speed": "use speed", "keys": "use key", "effects": "use effect", "graphic": "use graphic", "freeze": "use freeze", "group": "use group and ungroup"}[k]
+					hint := elsewhere[k]
+					if hint == "" {
+						hint = "it is fixed"
+					}
 					return nil, "", errf("%s cannot be set directly; %s", k, hint)
 				}
 			}
@@ -307,8 +361,20 @@ func (p *Project) apply(o *Op) (created []string, label string, err error) {
 		if m == nil || c.Kind != "media" {
 			return nil, "", errf("clip.source needs a footage clip and media")
 		}
+		was := c.Clone()
+		if o.In != nil {
+			c.In = math.Max(0, *o.In)
+		}
 		if m.Kind != "image" && c.In+c.Duration*c.Speed > m.Duration+0.1 {
+			c.In = was.In
 			return nil, "", errf("%s is too short for this clip", m.Name)
+		}
+		if c.In != was.In && m.HasAudio { // the sound in step with it comes from the new file too
+			for _, x := range p.mates(c) {
+				if inStep(x.c, was) && x.c.MediaID == was.MediaID {
+					x.c.MediaID, x.c.Name, x.c.In = m.ID, m.Name, c.In
+				}
+			}
 		}
 		c.MediaID, c.Name = m.ID, m.Name
 		return nil, "Replace source", nil
@@ -350,6 +416,33 @@ func (p *Project) apply(o *Op) (created []string, label string, err error) {
 
 	case "clip.trim":
 		return nil, "Trim", p.trim(o)
+
+	case "clip.slip": // same place and length, another moment of the source: at is a source time, delta moves it
+		for _, id := range o.ids() {
+			_, c, err := p.lead(id)
+			if err != nil {
+				return nil, "", err
+			}
+			m := p.FindMedia(c.MediaID)
+			if m == nil || m.Kind == "image" {
+				return nil, "", errf("%s has no other moment to show", id)
+			}
+			was, in := c.Clone(), c.In
+			if o.At != nil {
+				in = *o.At
+			} else if o.Delta != nil {
+				in += *o.Delta
+			} else {
+				return nil, "", errf("slip needs a source time, or how far to go")
+			}
+			used := c.Duration * c.Speed
+			if c.Freeze {
+				used = p.Frame()
+			}
+			c.In = math.Max(0, math.Min(in, m.Duration-used))
+			p.follow(c, was, nil)
+		}
+		return nil, "Show another moment", nil
 
 	case "clip.split":
 		if o.At == nil {
@@ -700,6 +793,25 @@ func (p *Project) addMedia(o *Op) ([]string, string, error) {
 		}
 		c.Duration = out - c.In
 	}
+	if err := fresh(o.Set); err != nil {
+		return nil, "", err
+	}
+	if v, ok := o.Set["lut"].(string); ok && v != "" && CheckLUT != nil {
+		if err := CheckLUT(v); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := patchClip(c, o.Set); err != nil {
+		return nil, "", err
+	}
+	if m.Kind != "image" { // in and out are source times, so a fast clip is shorter on the timeline
+		if c.Speed < 0.1 || c.Speed > 10 {
+			return nil, "", errf("speed must be between 0.1 and 10")
+		}
+		c.Duration /= c.Speed
+	} else if c.Speed != 1 {
+		return nil, "", errf("%s has no speed to change", m.Name)
+	}
 	if o.Duration != nil {
 		if m.Kind != "image" && *o.Duration > c.Duration+p.Frame() {
 			return nil, "", errf("%s only has %.2fs from there", m.Name, c.Duration)
@@ -707,9 +819,6 @@ func (p *Project) addMedia(o *Op) ([]string, string, error) {
 		c.Duration = *o.Duration
 	}
 	c.Duration = math.Floor(c.Duration*p.FPS+0.01) / p.FPS
-	if err := patchClip(c, o.Set); err != nil {
-		return nil, "", err
-	}
 	tr, mode := o.Track, o.Mode
 	music := tr == "" && m.Kind == "audio" // may share the track with the sound of videos
 	if tr == "" {

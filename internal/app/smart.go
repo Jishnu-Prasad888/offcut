@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -151,7 +152,7 @@ func (s *Session) MatchLook(ctx context.Context, who project.Actor, id, ref stri
 
 // Process makes an improved copy of a clip's source and swaps it in.
 func (s *Session) Process(ctx context.Context, who project.Actor, id, kind string, on func(float64)) error {
-	_, _, c, m, err := s.clip(id)
+	p, _, c, m, err := s.clip(id)
 	if err != nil {
 		return err
 	}
@@ -159,7 +160,17 @@ func (s *Session) Process(ctx context.Context, who project.Actor, id, kind strin
 		return errors.New("this works on footage")
 	}
 	was := c.MediaID
-	f, err := media.Process(ctx, m, kind, filepath.Join(s.Dir, "processed"), on)
+	used := c.Duration * c.Speed // only what the clip shows, and a second on each side to trim into
+	part := media.Part{From: math.Max(0, c.In-1), To: math.Min(m.Duration, c.In+used+1), W: p.Width, H: p.Height}
+	if kind == "smooth-slow" { // one drawn picture for every frame of the edit, and the first lands on the clip's start
+		part.Rate = p.FPS / math.Min(c.Speed, 1)
+		if c.Speed >= 1 {
+			part.Rate = math.Max(p.FPS, m.FPS) * 2 // not slowed yet: ready for half speed
+		}
+		part.From = c.In - math.Floor(math.Min(c.In, 0.5)*part.Rate)/part.Rate
+		part.To = math.Min(m.Duration, c.In+used+0.5)
+	}
+	f, from, err := media.Process(ctx, m, kind, filepath.Join(s.Dir, "processed"), part, on)
 	if err != nil {
 		return err
 	}
@@ -167,12 +178,13 @@ func (s *Session) Process(ctx context.Context, who project.Actor, id, kind strin
 	if err != nil {
 		return err
 	}
+	n.Name = strings.TrimSuffix(m.Name, filepath.Ext(m.Name)) + map[string]string{"stabilize": " steadied", "smooth-slow": " slow motion", "denoise-video": " cleaned", "upscale": " upscaled"}[kind] + filepath.Ext(n.Name)
 	if _, _, c, _, err = s.clip(id); err != nil || c.MediaID != was { // it took a while: look again
 		return errors.New("the clip changed while this was running, so it was left alone")
 	}
-	p, _ := s.Store.Get()
+	p, _ = s.Store.Get()
 	_, err = s.Store.Apply(who, map[string]string{"stabilize": "Stabilise", "smooth-slow": "Smooth slow motion", "denoise-video": "Reduce picture noise", "upscale": "Upscale"}[kind],
-		[]project.Op{{Op: "media.add", NewMedia: n}, {Op: "clip.source", ID: id, Media: mediaID(p, n)}})
+		[]project.Op{{Op: "media.add", NewMedia: n}, {Op: "clip.source", ID: id, Media: mediaID(p, n), In: project.F(math.Max(0, c.In-from))}})
 	return err
 }
 

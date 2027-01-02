@@ -55,7 +55,12 @@ func Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd.Env = env()
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
+	err := cmd.Start()
+	if err == nil {
+		yield(ctx, cmd)
+		err = cmd.Wait()
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -65,6 +70,15 @@ func Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %s", name, LastLines(errb.String(), 3))
 	}
 	return out.Bytes(), nil
+}
+
+// behind marks work nobody is waiting for. It gives way to playback and everything else.
+type behind struct{}
+
+func yield(ctx context.Context, cmd *exec.Cmd) {
+	if ctx.Value(behind{}) != nil {
+		lowPriority(cmd.Process.Pid)
+	}
 }
 
 func LastLines(s string, n int) string {
@@ -84,6 +98,43 @@ func ratio(s string) float64 {
 	return num(a) / num(b)
 }
 
+// missing tells how much of an mp4 or mov is not there, 0 to 1. A download that
+// stopped early still opens and claims its full length, then fails part way.
+func missing(path string, size int64) float64 {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".mov", ".m4v", ".m4a", ".3gp":
+	default:
+		return 0
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	at := int64(0)
+	for range 10000 {
+		var h [16]byte
+		if n, _ := f.ReadAt(h[:], at); n < 8 {
+			return 0
+		}
+		n := int64(binary.BigEndian.Uint32(h[:4]))
+		if n == 1 {
+			n = int64(binary.BigEndian.Uint64(h[8:]))
+		}
+		if n < 8 { // 0 runs to the end of the file, and anything else is not a box
+			return 0
+		}
+		if at+n > size || at+n < at {
+			if string(h[4:8]) != "mdat" { // leftovers after the last box do no harm
+				return 0
+			}
+			return float64(at+n-size) / float64(at+n)
+		}
+		at += n
+	}
+	return 0
+}
+
 func Probe(ctx context.Context, path string) (*project.Media, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
@@ -95,6 +146,9 @@ func Probe(ctx context.Context, path string) (*project.Media, error) {
 	}
 	if st.IsDir() {
 		return nil, fmt.Errorf("%s is a folder", path)
+	}
+	if part := missing(path, st.Size()); part > 0 {
+		return nil, fmt.Errorf("%s is incomplete: %.0f%% of it is missing. Copy or download it again, then import it", filepath.Base(path), math.Ceil(part*100))
 	}
 	b, err := Run(ctx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", "file:"+path)
 	if err != nil {
@@ -204,7 +258,7 @@ type Prep struct {
 const PeaksPerSecond = 50
 
 func NewPrep(on func(Assets)) *Prep {
-	ctx, stop := context.WithCancel(context.Background())
+	ctx, stop := context.WithCancel(context.WithValue(context.Background(), behind{}, true))
 	p := &Prep{state: map[string]*Assets{}, quick: make(chan func(), 4096), slow: make(chan func(), 4096), ctx: ctx, stop: stop, On: on}
 	for _, q := range []chan func(){p.quick, p.quick, p.slow} {
 		go func() {
@@ -366,6 +420,7 @@ func peaks(ctx context.Context, m *project.Media, out string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	yield(ctx, cmd)
 	r := bufio.NewReaderSize(pipe, 1<<16)
 	buf := make([]byte, rate/PeaksPerSecond*2)
 	var res []byte
@@ -497,6 +552,7 @@ func Progress(ctx context.Context, args []string, total float64, on func(float64
 		}
 		return err
 	}
+	yield(ctx, cmd)
 	sc := bufio.NewScanner(pipe)
 	for sc.Scan() {
 		if v, ok := strings.CutPrefix(sc.Text(), "out_time_us="); ok && total > 0 && on != nil {

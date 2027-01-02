@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Trash2, Plus, RotateCcw, Sparkles, Square, Terminal, Undo2, X } from 'lucide-react'
 import { clock, onTick, seek } from './clock'
 import { at, EASES, keyed, putKey } from './anim'
-import { fields } from './graphic'
+import { fields, words } from './graphic'
 import { agentName, ask, attempt, call, clearLive, edit, eff, findClip, findMedia, set, setLive, saveSettings, smart, soundOf, toast, undoTask, useS } from './store'
 import { addEffect, applyLook, applyTrans, FX, LOOKS, TRANS } from './Left'
 import { stopTask } from './Timeline'
 import { choose } from './Picker'
 import { Started } from './Start'
-import type { Clip, Scope, Task } from './types'
+import type { Clip, Op, Project, Scope, Task } from './types'
 
 export function Right() {
   const tab = useS((s) => s.right), n = useS((s) => s.tasks.filter((t) => t.status === 'running').length)
@@ -106,6 +106,27 @@ function Section({ title, open = true, children }: { title: string; open?: boole
 const pct = (v: number) => `${Math.round(v * 100)}%`
 const sec = (v: number) => `${v.toFixed(1)}s`
 
+/** Which part of the recording the clip shows, without moving the clip. */
+function Moment({ c, long }: { c: Clip; long: number }) {
+  const live = useS((s) => s.live[c.id])
+  const max = long - (c.freeze ? 0.04 : c.duration * c.speed), v = eff(c, live).in
+  const pending = useRef<number | null>(null)
+  if (max < 0.05) return null
+  const commit = async () => {
+    if (pending.current === null) return
+    const n = pending.current; pending.current = null
+    await edit([{ op: 'clip.slip', id: c.id, at: n }], 'Show another moment')
+    if (pending.current === null) clearLive(c.id)
+  }
+  return (
+    <label className="slider" title="Shows another moment of the same recording. The clip keeps its place and length">
+      <span>Starts from</span>
+      <input type="range" min={0} max={max} step={0.04} value={v} style={{ '--p': `${Math.min(1, v / max) * 100}%` } as any} onChange={(e) => { pending.current = +e.target.value; setLive(c.id, { in: pending.current }) }} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+      <output>{sec(v)}</output>
+    </label>
+  )
+}
+
 function Words({ c }: { c: Clip }) {
   const [v, setV] = useState(c.text!.content)
   const dirty = useRef(false)
@@ -128,7 +149,7 @@ function Inspector() {
   const split = clips.map((k) => soundOf(p, k)).filter((k) => !!k).map((k) => k.id)
   return (
     <div className="scroll" key={sel.join()}>
-      <div className="what"><b>{clips.length > 1 ? `${clips.length} clips` : c.name}</b>{clips.length === 1 && <span>{c.duration.toFixed(2)}s{m?.width ? `, ${m.width} by ${m.height}` : ''}</span>}</div>
+      <div className="what"><b>{clips.length > 1 ? `${clips.length} clips` : (c.graphic && words(c.graphic)) || c.name}</b>{clips.length === 1 && <span>{c.duration.toFixed(2)}s{m?.width ? `, ${m.width} by ${m.height}` : ''}</span>}</div>
       {hits.some((h) => h.track.locked) && <p className="note">This track is locked. Unlock it to make changes.</p>}
       {texts.length === clips.length && <Section title="Title">
         {clips.length === 1 && <Words key={c.id} c={c} />}
@@ -196,6 +217,7 @@ function Inspector() {
       </Section>}
       <Section title="Timing">
         {moving && <Speed clips={clips} />}
+        {moving && clips.length === 1 && m && <Moment c={c} long={m.duration} />}
         <Slider clips={clips} path="fadeIn" label="Fade in" min={0} max={5} step={0.1} reset={0} show={sec} />
         <Slider clips={clips} path="fadeOut" label="Fade out" min={0} max={5} step={0.1} reset={0} show={sec} />
         {(picture || c.transition.type !== 'none') && <label className="pick"><span>Enters with</span><select value={c.transition.type} onChange={(e) => applyTrans(clips.map((k) => k.id), e.target.value, c.transition.duration || 0.5)}><option value="none">A straight cut</option>{TRANS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>}
@@ -275,6 +297,17 @@ function Speed({ clips }: { clips: Clip[] }) {
 }
 
 export const SHAPES: [string, number, number][] = [['Wide 16:9', 1920, 1080], ['Tall 9:16', 1080, 1920], ['Square 1:1', 1080, 1080], ['Portrait 4:5', 1080, 1350], ['Wide 4K', 3840, 2160]]
+/** Changes the shape. Pictures that filled the old one fill the new one too, instead of shrinking to a strip. */
+async function reshape(p: Project, w: number, h: number) {
+  const same = (a: number, b: number) => Math.abs(a / b - 1) < 0.02
+  const ids = same(w / h, p.width / p.height) ? [] : p.tracks.filter((t) => t.kind === 'video' && !t.locked).flatMap((t) => t.clips).filter((c) => {
+    const m = findMedia(p, c.mediaId)
+    return m?.width && m.height && c.fit === 'contain' && c.scale === 1 && !c.x && !c.y && !c.keys.scale && !c.keys.x && !c.keys.y && same(m.width / m.height, p.width / p.height)
+  }).map((c) => c.id)
+  const ok = await edit([{ op: 'project.set', set: { width: w, height: h } }, ...(ids.length ? [{ op: 'clip.set', ids, set: { fit: 'cover' } } as Op] : [])], 'Change shape')
+  if (ok && ids.length) toast('The sides were cropped so your clips fill the new shape.', 'info', { label: 'Show all of it', run: () => edit([{ op: 'clip.set', ids, set: { fit: 'contain' } }], 'Show all of it') })
+}
+
 function ProjectPanel() {
   const p = useS((s) => s.project)!, history = useS((s) => s.history), adv = useS((s) => s.settings.advanced)
   return (
@@ -283,7 +316,7 @@ function ProjectPanel() {
       <p className="note">Select a clip to change it.</p>
       <Section title="Project">
         <label className="pick"><span>Name</span><input defaultValue={p.name} key={p.name} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur() }} onBlur={(e) => e.target.value.trim() && e.target.value !== p.name && edit([{ op: 'project.set', set: { name: e.target.value.trim() } }])} /></label>
-        <label className="pick"><span>Shape</span><select value={`${p.width}x${p.height}`} onChange={(e) => { const [w, h] = e.target.value.split('x').map(Number); edit([{ op: 'project.set', set: { width: w, height: h } }], 'Change shape') }}>
+        <label className="pick"><span>Shape</span><select value={`${p.width}x${p.height}`} onChange={(e) => { const [w, h] = e.target.value.split('x').map(Number); reshape(p, w, h) }}>
           {!SHAPES.some(([, w, h]) => w === p.width && h === p.height) && <option value={`${p.width}x${p.height}`}>{p.width} by {p.height}</option>}{SHAPES.map(([n, w, h]) => <option key={n} value={`${w}x${h}`}>{n}</option>)}</select></label>
         {adv && <label className="pick"><span>Frames a second</span><select value={p.fps} onChange={(e) => edit([{ op: 'project.set', set: { fps: +e.target.value } }], 'Change frame rate')}>{[...new Set([24, 25, 30, 50, 60, p.fps])].sort((a, b) => a - b).map((f) => <option key={f}>{f}</option>)}</select></label>}
       </Section>

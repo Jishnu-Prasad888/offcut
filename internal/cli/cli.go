@@ -76,6 +76,14 @@ func Run(ctx context.Context, s *app.Session, c Call, out io.Writer) error {
 	if len(c.Args) == 0 {
 		return errors.New("no command given")
 	}
+	if slices.Contains(c.Args[1:], "--help") || slices.Contains(c.Args[1:], "-h") {
+		h := helpFor(c.Args[0])
+		if h == "" {
+			return fmt.Errorf("unknown command %q. Run `offcut guide`", c.Args[0])
+		}
+		fmt.Fprint(out, h)
+		return nil
+	}
 	if err := r.parse(c.Args[0], c.Args[1:]); err != nil {
 		return err
 	}
@@ -84,6 +92,20 @@ func Run(ctx context.Context, s *app.Session, c Call, out io.Writer) error {
 		fmt.Fprint(out, n)
 	}
 	return err
+}
+
+// helpFor finds a command's lines in the guide.
+func helpFor(cmd string) string {
+	var b strings.Builder
+	for _, l := range strings.Split(app.Guide, "\n") {
+		for _, part := range strings.Split(l, " | ") {
+			if f := strings.Fields(strings.TrimPrefix(strings.TrimSpace(part), "offcut ")); strings.HasPrefix(l, "    offcut ") && len(f) > 0 && f[0] == cmd {
+				fmt.Fprintln(&b, strings.TrimSpace(l))
+				break
+			}
+		}
+	}
+	return b.String()
 }
 
 var kvRe = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9]+)?)=((?s).*)$`)
@@ -222,8 +244,12 @@ func (r *run) apply(ops ...project.Op) error {
 		return err
 	}
 	var made []string
-	for _, c := range res.Created {
+	names := map[string]string{}
+	for i, c := range res.Created {
 		made = append(made, c...)
+		if len(c) > 0 && ops[i].As != "" {
+			names[c[0]] = ops[i].As
+		}
 	}
 	fmt.Fprintln(r.out, res.Label)
 	p, _ := r.s.Store.Get()
@@ -236,12 +262,16 @@ func (r *run) apply(ops ...project.Op) error {
 	}
 	slices.Sort(touched)
 	for i, id := range slices.Compact(touched) {
-		if i == 20 {
+		if i == 60 {
 			fmt.Fprintf(r.out, "  and more\n")
 			break
 		}
 		if t, c := p.FindClip(id); c != nil {
-			fmt.Fprintf(r.out, "  %s on %s, %.2f to %.2f\n", id, t.ID, c.Start, c.End())
+			as := ""
+			if n := names[id]; n != "" {
+				as = " " + n
+			}
+			fmt.Fprintf(r.out, "  %s%s on %s, %.2f to %.2f\n", id, as, t.ID, c.Start, c.End())
 			if x := c.Text; x != nil {
 				f := x.Font
 				if x.Bold {
@@ -450,7 +480,7 @@ func (r *run) do(cmd string) error {
 		"frame": {"out-file", "size"}, "sheet": {"from", "to", "count", "at", "out-file"}, "look": {"from", "to", "count", "at", "out-file"},
 		"silences": {"db", "min"}, "scenes": {"threshold"}, "transcribe": {"lang", "model"}, "remove-silence": {"db", "min", "pad"},
 		"add": {"in", "out", "at", "track", "duration", "for", "insert", "overwrite", "free"}, "text": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "color": {"at", "for", "duration", "track", "insert", "overwrite", "free"},
-		"move": {"to", "by", "track", "ripple", "insert", "overwrite", "free"}, "trim": {"start", "end", "in", "out", "duration", "ripple", "overwrite"},
+		"slip": {"to", "by"}, "move": {"to", "by", "track", "ripple", "insert", "overwrite", "free"}, "trim": {"start", "end", "in", "out", "duration", "ripple", "overwrite"},
 		"split": {"at", "all"}, "delete": {"ripple"}, "cut": {"tracks", "leave-gap"}, "speed": {"ripple"}, "transition": {}, "gaps": {"track"}, "captions": {"at", "lang"},
 		"graphic": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "graphics": {}, "adjust": {"at", "for", "duration", "track", "insert", "overwrite", "free"}, "effect": {}, "effects": {}, "key": {"clear"},
 		"greenscreen": {}, "freeze": {"at", "for"}, "beats": {"markers"}, "duck": {"to"}, "match": {}, "process": {},
@@ -462,6 +492,10 @@ func (r *run) do(cmd string) error {
 	}
 	if err := r.known(al...); err != nil {
 		return err
+	}
+	if n, ok := map[string]int{"timeline": 0, "media": 0, "history": 0, "fonts": 0, "guide": 0, "tasks": 0, "graphics": 0, "effects": 0, "adjust": 0, "gaps": 0, "undo": 0, "redo": 0, "export": 0, "sheet": 0, "project": 0,
+		"clip": 1, "frame": 1, "look": 1, "silences": 1, "scenes": 1, "transcribe": 1, "remove-silence": 1, "add": 1, "color": 1, "greenscreen": 1, "freeze": 1, "beats": 1, "duck": 1, "batch": 1, "cut": 2, "match": 2, "process": 2, "graphic": 2}[cmd]; ok && len(r.pos) > n {
+		return fmt.Errorf("%s does not take %q. %s", cmd, r.pos[n], strings.TrimSpace(helpFor(cmd)))
 	}
 	var terr error
 	T := func(names ...string) *float64 {
@@ -758,7 +792,7 @@ func (r *run) do(cmd string) error {
 		}
 		n, err := r.s.Duck(r.ctx, r.who, r.pos[0], to)
 		if err == nil {
-			fmt.Fprintf(r.out, "Lowered in %d places, as volume keyframes\n", n)
+			fmt.Fprintf(r.out, "Lowered in %d %s, as volume keyframes\n", n, map[bool]string{true: "place", false: "places"}[n == 1])
 		}
 		return err
 	case "match":
@@ -815,7 +849,20 @@ func (r *run) do(cmd string) error {
 		if err := r.need(1, "trim <id> [--start t] [--end t] [--in t] [--out t]"); err != nil {
 			return err
 		}
-		return ap(project.Op{Op: "clip.trim", ID: r.pos[0], IDs: r.pos[1:], From: T("start"), To: T("end"), In: T("in"), Out: T("out"), Duration: T("duration"), Ripple: ripple, Mode: r.mode()})
+		end, long := T("end"), T("duration")
+		if err := ap(project.Op{Op: "clip.trim", ID: r.pos[0], IDs: r.pos[1:], From: T("start"), To: end, In: T("in"), Out: T("out"), Duration: long, Ripple: ripple, Mode: r.mode()}); err != nil {
+			return err
+		}
+		p, _ := r.s.Store.Get()
+		if _, c := p.FindClip(r.pos[0]); c != nil && (end != nil && c.End() < *end-2*p.Frame() || long != nil && c.Duration < *long-2*p.Frame()) {
+			fmt.Fprintln(r.out, "  It is shorter than you asked, because the recording ends there. Slow it down or start it from an earlier moment to fill the time")
+		}
+		return nil
+	case "slip":
+		if err := r.need(1, "slip <ids...> --to <source time> | --by t"); err != nil {
+			return err
+		}
+		return ap(project.Op{Op: "clip.slip", IDs: r.pos, At: T("to"), Delta: T("by")})
 	case "split":
 		return ap(project.Op{Op: "clip.split", IDs: r.pos, At: T("at"), All: r.flag["all"] == "true"})
 	case "delete":

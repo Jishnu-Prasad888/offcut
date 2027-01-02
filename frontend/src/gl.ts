@@ -22,7 +22,9 @@ const PASS: Record<string, string> = {
   invert: `void main(){ vec4 s=texture(tex,uv); o=vec4(s.rgb+(1.-2.*s.rgb)*a,s.a); }`,
   duotone: `void main(){ vec4 s=texture(tex,uv); float g=dot(s.rgb,vec3(.213,.715,.072)); o=vec4(mix(s.rgb,mix(c1.rgb,c2.rgb,g),a),s.a); }`,
   grain: `float h(vec2 p){p=fract(p*vec2(.1031,.1030)+seed*.137);p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13);} void main(){ vec4 s=texture(tex,uv); o=vec4(clamp(s.rgb+(h(uv/px)-.5)*a*.32,0.,1.),s.a); }`,
-  glow: `void main(){ vec4 s=texture(tex,uv); vec3 g=vec3(0); float w=0.; for(int i=0;i<40;i++){ float r=sqrt((float(i)+.5)/40.)*2.2, t=float(i)*2.39996; float e=exp(-r*r*.5); g+=clamp((texture(tex,uv+vec2(cos(t),sin(t))*r*22.*u*px).rgb-.4314)*1.75,0.,1.)*e; w+=e; } g/=w; o=vec4(mix(s.rgb,1.-(1.-s.rgb)*(1.-g),a),s.a); }`,
+  // blurred light is drawn at a quarter of the size: it looks the same and costs a sixteenth
+  light: `void main(){ vec3 g=vec3(0); float w=0.; for(int i=0;i<40;i++){ float r=sqrt((float(i)+.5)/40.)*2.2, t=float(i)*2.39996; float e=exp(-r*r*.5); g+=clamp((texture(tex,uv+vec2(cos(t),sin(t))*r*22.*u*px).rgb-.4314)*1.75,0.,1.)*e; w+=e; } o=vec4(g/w,1.); }`,
+  glow: `uniform sampler2D two; void main(){ vec4 s=texture(tex,uv); o=vec4(mix(s.rgb,1.-(1.-s.rgb)*(1.-texture(two,uv).rgb),a),s.a); }`,
   mirror: `void main(){ o=texture(tex,vec2(uv.x<.5?uv.x:1.-uv.x,uv.y)); }`,
   vignette: `void main(){ vec4 s=texture(tex,uv); o=vec4(s.rgb*(1.-a*smoothstep(.3,1.05,length(uv-.5)*1.41421)),s.a); }`,
   scanlines: `void main(){ vec4 s=texture(tex,uv); float p=max(2.,floor(4.*u+.5)); o=vec4(s.rgb*(mod(floor(uv.y/px.y),p)<floor(p/2.)?1.-a*.6:1.),s.a); }`,
@@ -47,6 +49,7 @@ export class Painter {
   private src: WebGLTexture | null = null
   private fb: { t: WebGLTexture; f: WebGLFramebuffer }[] = []
   private size = ''
+  private small: { t: WebGLTexture; f: WebGLFramebuffer } | null = null
   private lut3: { path: string; t: WebGLTexture | null } = { path: '', t: null }
   constructor(private cv: HTMLCanvasElement, private again: () => void) {
     this.gl = cv.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false })
@@ -76,7 +79,7 @@ export class Painter {
       }
       gl.linkProgram(p)
       x = { p, u: {} }
-      for (const n of ['tex', 'px', 'a', 'u', 'seed', 'c1', 'c2', 'k', 'crop', 'flip', 'lut']) x.u[n] = gl.getUniformLocation(p, n)
+      for (const n of ['tex', 'px', 'a', 'u', 'seed', 'c1', 'c2', 'k', 'crop', 'flip', 'lut', 'two']) x.u[n] = gl.getUniformLocation(p, n)
       this.prog.set(name, x)
     }
     gl.useProgram(x.p)
@@ -97,12 +100,13 @@ export class Painter {
     if (this.size !== `${w}x${h}`) {
       this.size = `${w}x${h}`; this.cv.width = w; this.cv.height = h
       this.fb.forEach((x) => { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.f) })
-      this.fb = [0, 1].map(() => {
+      const [, , small] = this.fb = [1, 1, 4].map((k) => {
         const t = this.tex(), f = gl.createFramebuffer()!
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, Math.ceil(w / k), Math.ceil(h / k), 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
         gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0)
         return { t, f }
       })
+      this.small = small
     }
     gl.viewport(0, 0, w, h); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.src)
     try {
@@ -127,7 +131,15 @@ export class Painter {
       if (e.type === 'shadow' || !PASS[e.type]) return
       let seed = Math.floor(t * fps) % 997
       if (e.type === 'glitch') { const g = Math.floor((t + 1e-6) * 12) + i * 37; seed = noise(g) < 0.55 ? 0 : Math.round((noise(g + 0.5) * 2 - 1) * e.amount * 90 * u) }
-      pass(e.type, (l) => { gl.uniform1f(l.a, e.amount); gl.uniform1f(l.seed, seed); gl.uniform4fv(l.c1, rgb(e.color, '#2b1055')); gl.uniform4fv(l.c2, rgb(e.color2, '#ffb36b')) })
+      if (e.type === 'glow') {
+        const l = this.use('light')
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.small!.f); gl.viewport(0, 0, Math.ceil(w / 4), Math.ceil(h / 4))
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, cur)
+        gl.uniform1i(l.tex, 0); gl.uniform2f(l.px, 1 / w, 1 / h); gl.uniform1f(l.u, u)
+        gl.drawArrays(gl.TRIANGLES, 0, 3); gl.viewport(0, 0, w, h)
+        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.small!.t); gl.activeTexture(gl.TEXTURE0)
+      }
+      pass(e.type, (l) => { if (l.two) gl.uniform1i(l.two, 2); gl.uniform1f(l.a, e.amount); gl.uniform1f(l.seed, seed); gl.uniform4fv(l.c1, rgb(e.color, '#2b1055')); gl.uniform4fv(l.c2, rgb(e.color2, '#ffb36b')) })
     })
     if (c.lut) {
       if (this.lut3.path !== c.lut) {

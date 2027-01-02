@@ -10,7 +10,9 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"offcut/internal/fonts"
@@ -206,6 +208,23 @@ func (k *chain) toYUV(alpha bool) {
 	k.add("format=" + pf)
 }
 
+// trueColour undoes what ffmpeg's SVG reader does: it hands over colours already
+// multiplied by their transparency, which would darken soft edges and fades twice.
+func (k *chain) trueColour() {
+	k.add("format=gbrap")
+	x, y := k.split()
+	a1, a2, c := k.g.label(), k.g.label(), k.g.label()
+	k.g.filt = append(k.g.filt,
+		fmt.Sprintf("[%s]alphaextract,format=gray,split[%s][%s]", y, a1, a2),
+		fmt.Sprintf("[%s]format=gbrp[%s]", a1, c))
+	col := k.g.label()
+	k.g.filt = append(k.g.filt, fmt.Sprintf("[%s]format=gbrp[%s]", x, col))
+	div := "'if(y,min(255,round(x*255/y)),0)'"
+	o := k.g.label()
+	k.g.filt = append(k.g.filt, fmt.Sprintf("[%s][%s]lut2=c0=%[3]s:c1=%[3]s:c2=%[3]s[%[4]s]", col, c, div, o))
+	k.join("alphamerge,format=gbrap", o, a2)
+}
+
 // videoBlack is written this way because the fade filter takes plain "black" to
 // mean zero on clips with transparency, which is darker than black in video.
 const videoBlack = "0x000001"
@@ -277,10 +296,18 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 	base := c.Scale
 	if animated(c, "scale") { // draw at the largest size it reaches, then shrink
 		base = 0.02
-		for t := 0.0; t <= c.Duration; t += 1 / g.fps {
+		from, to := 0.0, c.Duration
+		if !sized(c) { // nothing is measured in pixels, so each piece can choose for itself
+			from, to = local, math.Min(c.Duration, local+dur)
+		}
+		for t := from; t <= to+1e-6; t += 1 / g.fps {
 			base = math.Max(base, c.At("scale", t))
 		}
 		base = math.Min(base, 3)
+		if l.m != nil && !sized(c) { // enlarging comes last: no more pixels than the source has
+			cw, ch := contentSize(l, g.out)
+			base = math.Min(base, math.Max(1, math.Min(float64(l.m.Width)/cw, float64(l.m.Height)/ch)))
+		}
 	}
 	bw, bh := contentSize(l, g.out)
 	fw, fh := bw*base, bh*base
@@ -323,12 +350,17 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 	case c.Kind == "graphic":
 		opaque = false
 		var idx int
-		if idx, still, err = g.graphic(c, local, dur, w, h); err != nil {
+		var spread string
+		if idx, still, spread, err = g.graphic(c, local, dur, w, h); err != nil {
 			return fail(fmt.Errorf("%s: %w", c.Name, err))
 		}
 		k.src, k.rgb = fmt.Sprintf("%d:v:0", idx), true
 		if still {
 			k.add("trim=end_frame=1")
+		}
+		k.trueColour()
+		if spread != "" {
+			k.add(spread)
 		}
 	case c.Kind == "color":
 		still = true
@@ -340,6 +372,9 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 		opaque = !strings.Contains("png webp gif apng tiff svg", l.m.Codec) || l.m.Codec == ""
 		k.src, k.rgb = fmt.Sprintf("%d:v:0", g.input("-i", "file:"+l.m.Path)), true
 		k.add("trim=end_frame=1")
+		if l.m.Codec == "svg" {
+			k.trueColour()
+		}
 	default:
 		// a tail past the end of the source freezes on its last frame
 		last := math.Max(0, l.m.Duration-1.5/math.Max(l.m.FPS, 1))
@@ -458,7 +493,10 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 	if c.Rotation != 0 && !animated(c, "rotation") && !is("spin") {
 		r := c.Rotation * math.Pi / 180
 		k.toYUV(true)
-		k.add(fmt.Sprintf("rotate=%.6f:ow='ceil(rotw(%.6f)/2)*2':oh='ceil(roth(%.6f)/2)*2':c=black@0", r, r, r))
+		sin, cos := math.Abs(math.Sin(r)), math.Abs(math.Cos(r))
+		rw, rh := float64(w)*cos+float64(h)*sin, float64(w)*sin+float64(h)*cos
+		w, h = int(math.Ceil(rw/2-1e-6))*2, int(math.Ceil(rh/2-1e-6))*2
+		k.add(fmt.Sprintf("rotate=%.6f:ow=%d:oh=%d:c=black@0", r, w, h))
 		alpha = true
 	}
 	if c.Opacity < 1 && !animated(c, "opacity") {
@@ -500,7 +538,9 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 		if is("spin") {
 			r += fmt.Sprintf("-120*pow(1-clip(t/%.6f,0,1),3)", td)
 		}
-		k.add(fmt.Sprintf("rotate=a='(%s)*PI/180':ow='ceil(hypot(iw,ih)/2)*2':oh=ow:c=black@0", r))
+		w = int(math.Ceil(math.Hypot(float64(w), float64(h))/2)) * 2
+		h = w
+		k.add(fmt.Sprintf("rotate=a='(%s)*PI/180':ow=%d:oh=%d:c=black@0", r, w, h))
 	}
 	if c.FadeIn > 0 {
 		k.add(fmt.Sprintf("fade=t=in:st=0:d=%.6f:alpha=1", math.Min(c.FadeIn, c.Duration)))
@@ -528,51 +568,64 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 		enable = fmt.Sprintf("gte(t,%.6f)", td/2+c.Start-a-1e-4)
 	}
 
-	// position, first in clip time
-	T := fmt.Sprintf("(t-%.6f)", c.Start-a)
-	px, py := fmt.Sprintf("%.3f", W/2+c.X*W), fmt.Sprintf("%.3f", H/2+c.Y*H)
-	if animated(c, "x") {
-		px = fmt.Sprintf("(%.3f+%.3f*%s)", W/2, W, keyExpr(c, "x", T))
-	}
-	if animated(c, "y") {
-		py = fmt.Sprintf("(%.3f+%.3f*%s)", H/2, H, keyExpr(c, "y", T))
-	}
-	moving := false
-	zoom := "1"
-	if animated(c, "scale") {
-		zoom, moving = fmt.Sprintf("(%s/%.6f)", keyExpr(c, "scale", "t"), base), true
-	}
-	prog := fmt.Sprintf("clip(t/%.6f,0,1)", c.Duration)
-	switch c.Motion {
-	case "zoom-in":
-		zoom += "*(1+0.15*" + prog + ")"
-	case "zoom-out":
-		zoom += "*(1.15-0.15*" + prog + ")"
-	case "pan-left", "pan-right":
-		zoom += "*1.15"
-		sg := 1.0
-		if c.Motion == "pan-right" {
-			sg = -1
-		}
-		px = fmt.Sprintf("(%s+%.3f*(1-2*clip(%s/%.6f,0,1)))", px, sg*fw*0.075, T, c.Duration)
-	}
-	if shake > 0 {
-		zoom += fmt.Sprintf("*%.5f", 1+0.06*shake)
-		px += fmt.Sprintf("+%.4f*(sin(%s*17.3)+sin(%s*29.1+1.7))", 0.012*shake*W, T, T)
-		py += fmt.Sprintf("+%.4f*(sin(%s*19.7+0.6)+sin(%s*31.3+2.9))", 0.012*shake*W, T, T)
-	}
+	// How large and where, as expressions of the clip's own time.
+	mv := motion{scale: animated(c, "scale"), x: animated(c, "x"), y: animated(c, "y"), shake: shake}
 	if is("zoom") {
-		zoom += fmt.Sprintf("*(1.3-0.3*clip(t/%.6f,0,1))", td)
+		mv.zoomIn = td
 	}
 	if is("spin") {
-		zoom += fmt.Sprintf("*(1-0.5*pow(1-clip(t/%.6f,0,1),3))", td)
+		mv.spin = td
 	}
-	moving = moving || zoom != "1"
-	if moving {
-		k.add(fmt.Sprintf("scale=w='max(2,trunc(iw*%s/2)*2)':h='max(2,trunc(ih*%s/2)*2)':eval=frame", zoom, zoom))
+	moving, gliding := mv.grows(c), mv.grows(c) || mv.x || mv.y
+	fits, covers := mv.extent(c, g.fps, local, dur, base, W, H, fw, float64(w), float64(h))
+	start := c.Start - a
+	if gliding && fits && !is("spin") { // placed between pixels: whole ones make slow moves tremble
+		k.toYUV(alpha)
+		if !covers {
+			alpha = true
+			k.toYUV(true)
+		}
+		cw, ch := w, h
+		if !covers || w < g.out.W || h < g.out.H {
+			cw, ch = max(w+4, g.out.W), max(h+4, g.out.H)
+			for (cw-w)%4 != 0 { // keeps colour and brightness lined up
+				cw += 2
+			}
+			for (ch-h)%4 != 0 {
+				ch += 2
+			}
+			k.add(fmt.Sprintf("pad=%d:%d:%d:%d:black@0", cw, ch, (cw-w)/2, (ch-h)/2))
+		}
+		near := around(c, local, local+dur)
+		z := mv.zoom(near, base, "ld(0)")
+		px, py := mv.place(near, "ld(0)", W, H, fw)
+		edge := func(size int, at float64, p string) string {
+			return fmt.Sprintf("st(0,(on-1)/(%s)+%.6f);%d+(%g-(%s))/(%s)", rate, local, size/2, at, p, z)
+		}
+		l, r, t, b := edge(cw, 0, px), edge(cw, float64(cw), px), edge(ch, 0, py), edge(ch, float64(ch), py)
+		if n := int(math.Round(dur * g.fps)); len(l)+len(t) > 40*n { // very many keys: say where it is on each frame instead
+			at := func(size int, to float64, p func(float64) float64) string {
+				return perFrame(0, n, func(i int) float64 {
+					v := local + float64(i)/g.fps
+					return float64(size/2) + (to-p(v))/mv.sizeAt(c, v, base)
+				})
+			}
+			X := func(v float64) float64 { x, _ := mv.at(c, v, W, H, fw); return x }
+			Y := func(v float64) float64 { _, y := mv.at(c, v, W, H, fw); return y }
+			l, r, t, b = at(cw, 0, X), at(cw, float64(cw), X), at(ch, 0, Y), at(ch, float64(ch), Y)
+		}
+		k.add(fmt.Sprintf("perspective=x0='%s':y0='%s':x1='%s':y1='%s':x2='%s':y2='%s':x3='%s':y3='%s':interpolation=cubic:eval=frame", l, t, r, t, l, b, r, b))
+		x, y = "0", "0"
+	} else {
+		if moving {
+			zoom := mv.zoom(around(c, local, local+dur), base, "t")
+			k.add(fmt.Sprintf("scale=w='max(2,trunc(iw*%s/2)*2)':h='max(2,trunc(ih*%s/2)*2)':eval=frame", zoom, zoom))
+		}
+		px, py := mv.place(around(c, local, local+dur), fmt.Sprintf("(t-%.6f)", start), W, H, fw)
+		x, y = fmt.Sprintf("%s-overlay_w/2", px), fmt.Sprintf("%s-overlay_h/2", py)
 	}
-	k.add(fmt.Sprintf("setpts=round(PTS+(%.6f)/TB)", c.Start-a))
-	x, y = fmt.Sprintf("%s-overlay_w/2", px), fmt.Sprintf("%s-overlay_h/2", py)
+	k.add(fmt.Sprintf("setpts=round(PTS+(%.6f)/TB)", start))
+	T := fmt.Sprintf("(t-%.6f)", start)
 	if l.push != "" {
 		e := fmt.Sprintf("(1-pow(1-clip((%s-%.6f)/%.6f,0,1),3))", T, c.Duration, l.pushFor)
 		if l.push == "push-left" {
@@ -635,6 +688,161 @@ func (g *graph) layer(l layer, a, b float64, bottom bool) (label, x, y, enable s
 		}
 	}
 	return label, x, y, enable, false, nil
+}
+
+// sized reports settings measured in pixels of the drawn clip, whose look
+// depends on the size it is drawn at before it is zoomed.
+func sized(c *project.Clip) bool {
+	if c.Color.Blur > 0 || animated(c, "blur") || c.Key.On && c.Kind != "media" {
+		return true
+	}
+	for _, e := range c.Effects {
+		if !e.Off && !slices.Contains([]string{"vignette", "posterize", "invert", "duotone", "mirror", "shake"}, e.Type) {
+			return true
+		}
+	}
+	return false
+}
+
+// motion is everything that changes a clip's size or place while it plays.
+type motion struct {
+	scale, x, y  bool
+	shake        float64
+	zoomIn, spin float64 // length of an entrance that changes the size
+}
+
+func (m motion) grows(c *project.Clip) bool {
+	return m.scale || m.shake > 0 || m.zoomIn > 0 || m.spin > 0 || c.Motion != "none" && c.Motion != ""
+}
+
+// zoom is the size at clip time t, compared with the size it was drawn at.
+func (m motion) zoom(c *project.Clip, base float64, t string) string {
+	z := "1"
+	if m.scale {
+		z = fmt.Sprintf("(%s/%.6f)", keyExpr(c, "scale", t), base)
+	}
+	prog := fmt.Sprintf("clip(%s/%.6f,0,1)", t, c.Duration)
+	switch c.Motion {
+	case "zoom-in":
+		z += "*(1+0.15*" + prog + ")"
+	case "zoom-out":
+		z += "*(1.15-0.15*" + prog + ")"
+	case "pan-left", "pan-right":
+		z += "*1.15"
+	}
+	if m.shake > 0 {
+		z += fmt.Sprintf("*%.5f", 1+0.06*m.shake)
+	}
+	if m.zoomIn > 0 {
+		z += fmt.Sprintf("*(1.3-0.3*clip(%s/%.6f,0,1))", t, m.zoomIn)
+	}
+	if m.spin > 0 {
+		z += fmt.Sprintf("*(1-0.5*pow(1-clip(%s/%.6f,0,1),3))", t, m.spin)
+	}
+	return z
+}
+
+// place is the middle of the clip at clip time t, in pixels of the frame.
+func (m motion) place(c *project.Clip, t string, W, H, fw float64) (string, string) {
+	px, py := fmt.Sprintf("%.3f", W/2+c.X*W), fmt.Sprintf("%.3f", H/2+c.Y*H)
+	if m.x {
+		px = fmt.Sprintf("(%.3f+%.3f*%s)", W/2, W, keyExpr(c, "x", t))
+	}
+	if m.y {
+		py = fmt.Sprintf("(%.3f+%.3f*%s)", H/2, H, keyExpr(c, "y", t))
+	}
+	if c.Motion == "pan-left" || c.Motion == "pan-right" {
+		sg := 1.0
+		if c.Motion == "pan-right" {
+			sg = -1
+		}
+		px = fmt.Sprintf("(%s+%.3f*(1-2*clip(%s/%.6f,0,1)))", px, sg*fw*0.075, t, c.Duration)
+	}
+	if m.shake > 0 {
+		px += fmt.Sprintf("+%.4f*(sin(%s*17.3)+sin(%s*29.1+1.7))", 0.012*m.shake*W, t, t)
+		py += fmt.Sprintf("+%.4f*(sin(%s*19.7+0.6)+sin(%s*31.3+2.9))", 0.012*m.shake*W, t, t)
+	}
+	return px, py
+}
+
+// sizeAt and at are zoom and place worked out here instead of in ffmpeg.
+func (m motion) sizeAt(c *project.Clip, t, base float64) float64 {
+	z, p := 1.0, math.Max(0, math.Min(1, t/c.Duration))
+	if m.scale {
+		z = c.At("scale", t) / base
+	}
+	switch c.Motion {
+	case "zoom-in":
+		z *= 1 + 0.15*p
+	case "zoom-out":
+		z *= 1.15 - 0.15*p
+	case "pan-left", "pan-right":
+		z *= 1.15
+	}
+	if m.zoomIn > 0 {
+		z *= 1.3 - 0.3*math.Max(0, math.Min(1, t/m.zoomIn))
+	}
+	return z * (1 + 0.06*m.shake)
+}
+
+func (m motion) at(c *project.Clip, t, W, H, fw float64) (x, y float64) {
+	x, y = c.X, c.Y
+	if m.x {
+		x = c.At("x", t)
+	}
+	if m.y {
+		y = c.At("y", t)
+	}
+	x, y = W/2+x*W, H/2+y*H
+	p := math.Max(0, math.Min(1, t/c.Duration))
+	switch c.Motion {
+	case "pan-left":
+		x += fw * 0.075 * (1 - 2*p)
+	case "pan-right":
+		x -= fw * 0.075 * (1 - 2*p)
+	}
+	k := 0.012 * m.shake * W
+	return x + k*(math.Sin(t*17.3)+math.Sin(t*29.1+1.7)), y + k*(math.Sin(t*19.7+0.6)+math.Sin(t*31.3+2.9))
+}
+
+// perFrame writes n values as an expression that picks one by frame number.
+func perFrame(lo, hi int, v func(int) float64) string {
+	if hi-lo <= 1 {
+		return strconv.FormatFloat(math.Round(v(lo)*1000)/1000, 'f', -1, 64)
+	}
+	m := (lo + hi) / 2
+	return fmt.Sprintf("if(lt(on,%d),%s,%s)", m+1, perFrame(lo, m, v), perFrame(m, hi, v))
+}
+
+// around is the clip with only the keyframes that matter between two times.
+func around(c *project.Clip, from, to float64) *project.Clip {
+	k := *c
+	k.Keys = map[string][]project.Key{}
+	for p, ks := range c.Keys {
+		a, b := 0, len(ks)
+		for a+1 < len(ks) && ks[a+1].T <= from {
+			a++
+		}
+		for b-1 > a && ks[b-2].T >= to {
+			b--
+		}
+		k.Keys[p] = ks[a:b]
+	}
+	return &k
+}
+
+// extent looks at every frame: fits means it never shrinks so far that it needs
+// proper resizing, and covers that no edge of it is ever seen.
+func (m motion) extent(c *project.Clip, fps, from, dur, base, W, H, fw, w, h float64) (fits, covers bool) {
+	fits, covers = true, true
+	for t := from; t <= from+dur+1e-6; t += 1 / fps {
+		z := m.sizeAt(c, t, base)
+		x, y := m.at(c, t, W, H, fw)
+		const slack = -0.01
+		fits = fits && z >= 0.5
+		covers = covers && x+slack <= w*z/2 && x-slack >= W-w*z/2 && y+slack <= h*z/2 && y-slack >= H-h*z/2
+	}
+	return
 }
 
 // Footage is opened a moment early so rounding never skips the wanted frame, and

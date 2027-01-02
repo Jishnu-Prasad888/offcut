@@ -61,6 +61,7 @@ Offcut starts with the everyday controls. **Advanced**, at the top right, adds k
 - Violet marks the agent: clips it is working on, and what it just changed.
 - Light and dark appearance: it follows your desktop until you pick one with the sun or moon button at the top right.
 - Several requests can run at once.
+- Undo still works after you close the project and open it again.
 - "Undo its changes" takes back one request only. If you changed the same setting since, your value stays.
 - When you edit during a request, the agent is told what you changed at its next command.
 - Terminal: copies a command that continues that conversation in your shell. The reverse works too:

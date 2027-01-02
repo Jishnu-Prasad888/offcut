@@ -60,8 +60,18 @@ func Start(store *project.Store, emit func(Event), live bool) *Session {
 	if live {
 		s.Prep = media.NewPrep(func(a media.Assets) { s.emit(Event{"assets", a}) })
 		p, _ := store.Get()
-		for _, m := range p.Media {
-			s.Prep.Add(m)
+		used := map[string]bool{}
+		for _, t := range p.Tracks {
+			for _, c := range t.Clips {
+				used[c.MediaID] = true
+			}
+		}
+		for _, first := range []bool{true, false} { // what is in the edit is needed first
+			for _, m := range p.Media {
+				if used[m.ID] == first {
+					s.Prep.Add(m)
+				}
+			}
 		}
 		store.OnUpdate = func(u project.Update) {
 			s.emit(Event{"project", u})
